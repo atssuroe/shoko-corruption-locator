@@ -195,7 +195,7 @@ python3 corruption_protect.py "/media/Movies" backupto "/backup/headers" --archi
 | `--archive zip` / `tar.xz` | Made by Python itself; nothing to install |
 | `--archive 7z` | Needs 7-Zip (`7z`, `7zz` or `7za`) |
 | `--archive rar` | Needs RARLAB's `rar` (shareware; nothing free can create RAR files). Gets RAR's own recovery record, `--recovery` percent (default 5), which `rar r` uses to repair the archive |
-| `--par2 PERCENT` | Creates PAR2 recovery files next to the archive with [par2cmdline](https://github.com/Parchive/par2cmdline) (`apt install par2`, `brew install par2`), able to repair damage to about PERCENT % of it. Implies `--archive zip` when no format is given |
+| `--par2 PERCENT` | Creates PAR2 recovery files next to the archive with par2cmdline-turbo when installed, else [par2cmdline](https://github.com/Parchive/par2cmdline) (`apt install par2`, `brew install par2`), able to repair damage to about PERCENT % of it. Implies `--archive zip` when no format is given |
 | `--archive-all` | Pack every backup, not only the ones written this run (the first run writes them all) |
 
 Each run makes a new archive of what it wrote, so the archives together hold every version; the loose `.sclhdr` files
@@ -216,10 +216,16 @@ python3 corruption_protect.py "/media/Movies" backupto "/backup/headers" --par2-
 ```
 
 - **Space:** about PERCENT % of the videos' size (10 % of a 10 TB library is about 1 TB).
-- **Time:** creating parity reads every byte. Plain par2 manages roughly 15–20 MB/s per core, so the first run over a
-  big library takes days on one core (`--cores` raises that; [par2cmdline-turbo](https://github.com/animetosho/par2cmdline-turbo)
-  is much faster and works as a drop-in `par2`). Later runs only do new or changed files: an unchanged library is
-  checked in a moment.
+- **Time:** creating parity reads every byte. The script uses
+  [par2cmdline-turbo](https://github.com/animetosho/par2cmdline-turbo) when it is installed, and plain par2cmdline
+  otherwise; in a test on one core, turbo was about 8× faster (roughly 120–150 MB/s against 15–20 MB/s), which turns
+  days for a big library into hours. Later runs only do new or changed files: an unchanged library is checked in a
+  moment. `--cores` gives par2 more cores.
+- **Which par2:** turbo usually installs as plain `par2` too, so the script asks every `par2` on the PATH for its version
+  and prefers turbo wherever it is (also under the names `par2cmdline-turbo`, `par2turbo`); `--par2-path PATH` picks one.
+  The run says which it used. Parity made by either can be checked and repaired by the other. To install turbo: a
+  release from its [GitHub page](https://github.com/animetosho/par2cmdline-turbo/releases) (a single program file, also
+  for ARM NAS boxes), or `pip install par2cmdline-turbo` (a third-party Python packaging of it).
 - **Same rules as the header backups:** only files that pass the check get parity, a file that now fails keeps its
   earlier parity, and a file that changed and still reads gets new parity.
 - **`verifyfrom`** checks parity for files whose size changed (it can tell whether they can be rebuilt). `--full` reads

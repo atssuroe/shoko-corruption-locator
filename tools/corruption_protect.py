@@ -538,6 +538,60 @@ def restore_one(video, target, info, args, mediainfo, stamp):
 PARITY_INFO = ".par2.json"
 
 
+PAR2_CHOICE = [None]  # --par2-path, set by main()
+PAR2_NAMES = ("par2cmdline-turbo", "par2turbo", "par2-turbo")
+_par2 = {}
+
+
+def par2_version(path):
+    try:
+        run = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    import re
+    text = re.sub(r"\x1b\[[0-9;]*m", "", run.stdout.decode("utf-8", "replace"))
+    match = re.search(r"(par2cmdline(?:-turbo)?) version (\S+)", text, re.IGNORECASE)
+    return f"{match.group(1)} {match.group(2)}" if match else None
+
+
+def par2_tool(explicit=None):
+    """
+    The par2 program to use, and its version: par2cmdline-turbo when it is installed (much faster, same commands),
+    otherwise par2cmdline. Turbo usually installs as plain `par2` too, so every `par2` on the PATH is asked its
+    version, and a turbo one wins wherever it is in the PATH. --par2-path chooses one explicitly.
+    """
+    key = explicit or ""
+    if key in _par2:
+        return _par2[key]
+    candidates = []
+    if explicit:
+        candidates.append(shutil.which(explicit) or explicit)
+    else:
+        candidates += [shutil.which(name) for name in PAR2_NAMES]
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            for name in ("par2", "par2.exe"):
+                path = os.path.join(folder, name)
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    candidates.append(path)
+    found = (None, None)
+    seen = set()
+    for path in [candidate for candidate in candidates if candidate]:
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        version = par2_version(path)
+        if not version:
+            continue
+        if "turbo" in version.lower():
+            found = (path, version)
+            break
+        if found[0] is None:
+            found = (path, version)
+    _par2[key] = found
+    return found
+
+
 def parity_base(destination, video):
     """DEST/a/b/c/file.mkv for /a/b/c/file.mkv: its PAR2 index is that plus .par2, its recovery volumes .vol….par2."""
     return backup_path(destination, video)[: -len(BACKUP_SUFFIX)]
@@ -564,7 +618,7 @@ def par2_root(video):
 
 
 def run_par2(action, base, video, cores, extra=()):
-    tool = find_tool("par2")
+    tool = par2_tool(PAR2_CHOICE[0])[0]
     command = [tool, action, "-q", "-q", f"-B{par2_root(video)}"] + ([f"-t{cores}"] if cores > 0 else []) + list(extra) + [base + ".par2"]
     if action == "create":
         command.append(os.path.abspath(video))
@@ -846,7 +900,7 @@ def make_archive(destination, members, kind, stamp, recovery, cores):
 
 def make_par2(archive, percent, cores):
     """Creates PAR2 recovery files for the archive: with them, damage up to about `percent` of it can be repaired."""
-    tool = find_tool("par2", "par2create")
+    tool = par2_tool(PAR2_CHOICE[0])[0]
     folder, name = os.path.split(archive)
     command = [tool, "create", "-q", "-q", f"-r{percent}"] + ([f"-t{cores}"] if cores > 0 else []) + [name + ".par2", name]
     result = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
@@ -863,7 +917,7 @@ def check_archives(destination):
     folder = os.path.join(destination, ARCHIVE_FOLDER)
     if not os.path.isdir(folder):
         return []
-    results, par2 = [], find_tool("par2", "par2verify")
+    results, par2 = [], par2_tool(PAR2_CHOICE[0])[0]
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         kind = next((kind for kind, extension in ARCHIVE_EXTENSIONS.items() if name.endswith(extension)), None)
@@ -1071,6 +1125,7 @@ def main(argv=None):
     parser.add_argument("--par2-videos", type=int, metavar="PERCENT", help="backupto: also create PAR2 parity for the whole video files, able to rebuild "
                         "about PERCENT%% of each file (a cut-off end, damage anywhere); kept under DEST like the header backups. Needs par2cmdline; "
                         "slow the first time (it reads every byte)")
+    parser.add_argument("--par2-path", metavar="PATH", help="the par2 program to use (default: par2cmdline-turbo when installed, else par2cmdline)")
     parser.add_argument("--full", action="store_true", help="verifyfrom / restorefrom: also read whole files that have parity and check (and repair) them; slow")
     parser.add_argument("--no-salvage", action="store_true", help="restorefrom: do not make playable copies of files that were cut short and have no usable parity")
     parser.add_argument("--salvage-to", metavar="DIR", help="restorefrom: where salvaged copies go (default: DEST/_salvaged/<whole original path>)")
@@ -1108,8 +1163,14 @@ def main(argv=None):
     if command != "backup" and not os.path.isdir(destination):
         print(f"error: the backup folder {destination} does not exist.", file=sys.stderr)
         return 2
-    if (args.par2_videos is not None or args.full) and not find_tool("par2"):
-        print("error: --par2-videos and --full need par2cmdline (apt install par2, brew install par2, or https://github.com/Parchive/par2cmdline).", file=sys.stderr)
+    PAR2_CHOICE[0] = args.par2_path
+    par2_path, par2_name = par2_tool(args.par2_path)
+    if args.par2_path and not par2_path:
+        print(f"error: --par2-path {args.par2_path} is not a working par2 program.", file=sys.stderr)
+        return 2
+    if (args.par2_videos is not None or args.full or args.par2 is not None) and not par2_path:
+        print("error: --par2-videos, --full and --par2 need par2cmdline-turbo (fast; pip install par2cmdline-turbo, or "
+              "https://github.com/animetosho/par2cmdline-turbo/releases) or par2cmdline (apt install par2, brew install par2).", file=sys.stderr)
         return 2
     if args.par2_videos is not None and not 1 <= args.par2_videos <= 100:
         print("error: --par2-videos takes a percentage from 1 to 100.", file=sys.stderr)
@@ -1121,9 +1182,6 @@ def main(argv=None):
         if needed and not find_tool(*needed):
             print(f"error: --archive {args.archive} needs the {needed[0]} program, which was not found"
                   + (" (RARLAB's rar is shareware: https://www.rarlab.com/download.htm)" if args.archive == "rar" else " (apt install p7zip-full, or https://7-zip.org)") + ".", file=sys.stderr)
-            return 2
-        if args.par2 is not None and not find_tool("par2", "par2create"):
-            print("error: --par2 needs par2cmdline (apt install par2, brew install par2, or https://github.com/Parchive/par2cmdline).", file=sys.stderr)
             return 2
         if args.par2 is not None and not 1 <= args.par2 <= 100:
             print("error: --par2 takes a percentage from 1 to 100.", file=sys.stderr)
@@ -1148,6 +1206,8 @@ def main(argv=None):
         if hidden:
             say(f"Skipping {hidden} hidden file{'s' if hidden != 1 else ''} (such as macOS '._' metadata files).")
         say(f"Backing up the headers of {len(files)} files to {destination}, {jobs} at a time ({cpu})…")
+        if par2_path and (args.par2_videos is not None or args.par2 is not None):
+            say(f"Parity with {par2_name} ({par2_path})" + ("" if "turbo" in par2_name.lower() else "; par2cmdline-turbo would be much faster: pip install par2cmdline-turbo") + ".")
         progress, saved, written = Progress(len(files), not args.quiet, "checked"), 0, []
         parity_results, parity_saved = [], 0
         try:
@@ -1187,7 +1247,7 @@ def main(argv=None):
                 if result in PROBLEMS:
                     say(f"{LABELS[result].upper()}  {video}  ({detail})")
         results += parity_results
-        extra = ([("Parity this run", f"{human_size(parity_saved)} at {args.par2_videos}%")] if args.par2_videos else []) + [("Saved this run", human_size(saved)), ("CPU", cell(cpu))] + ([("Dry run", "nothing was written")] if args.dry_run else [])
+        extra = ([("Parity this run", f"{human_size(parity_saved)} at {args.par2_videos}% with {par2_name}")] if args.par2_videos else []) + [("Saved this run", human_size(saved)), ("CPU", cell(cpu))] + ([("Dry run", "nothing was written")] if args.dry_run else [])
         if args.archive and not args.dry_run:
             members = written
             if args.archive_all:
@@ -1232,7 +1292,7 @@ def main(argv=None):
                     compared.append((target,) + outcome)
         progress.end()
 
-        par2_ready = bool(find_tool("par2"))
+        par2_ready = bool(par2_path)
         parity_for = lambda video: par2_ready and has_parity(destination, video)
         shrank = lambda video, info: info is not None and os.path.exists(video) and os.path.getsize(video) < info["size"]
         full_checked = []

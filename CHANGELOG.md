@@ -14,7 +14,8 @@ Terminal scripts in `tools/`:
   videos, which `restorefrom` uses to rebuild files that were cut short or damaged anywhere (`--full` reads whole
   files). Files cut short beyond repair get a playable copy up to the cut in `DEST/_salvaged` (an MP4 index lost at the
   end is put back from the backup; ffmpeg remuxes when installed). `--archive zip|tar.xz|7z|rar` and `--par2 PERCENT`
-  pack the header backups into archives with parity.
+  pack the header backups into archives with parity. PAR2 work uses par2cmdline-turbo when it is installed (found
+  among every `par2` on the PATH by its version; `--par2-path` to choose), else par2cmdline.
 
 ## 0.2.0
 
