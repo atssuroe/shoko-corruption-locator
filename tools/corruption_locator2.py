@@ -266,6 +266,7 @@ def markdown(failed, run):
     if args.contains:
         lines.append(f"| Path filter | {code(args.contains)} |")
     lines.append(f"| Check | MediaInfo {cell(run['version'])}{', strict' if args.strict else ''} |")
+    lines.append(f"| CPU | {cell(run['cpu'])} |")
     lines.append(f"| Files tested | {run['tested']} of {run['total']} |")
     lines.append(f"| Files that failed | {len(failed)} |")
     if run["action"]:
@@ -325,6 +326,41 @@ def report_path(output, started):
         path = f"{stem}-{number}.md"
         number += 1
     return path
+
+
+# ---- CPU limit -------------------------------------------------------------------------------------------------------
+
+def limit_cpu(cores):
+    """
+    Keeps this script, and every mediainfo it starts, on `cores` CPU cores. Returns (description, pinned): pinned is
+    False when the system offers no way to pin, and the caller then runs fewer files at once instead.
+    """
+    if cores <= 0:
+        return "all cores", True
+    if hasattr(os, "sched_setaffinity"):  # Linux: children inherit the affinity.
+        try:
+            available = sorted(os.sched_getaffinity(0))
+            # The last cores, so the system's own work, which often lands on core 0, keeps it.
+            chosen = available[-cores:] if cores < len(available) else available
+            os.sched_setaffinity(0, chosen)
+            return _describe(chosen, len(available)), True
+        except OSError as error:
+            print(f"warning: could not limit the CPU: {error}", file=sys.stderr)
+            return "all cores (limit failed)", False
+    try:  # Windows (and Linux) with psutil installed; new processes inherit the affinity on Windows too.
+        import psutil  # type: ignore
+        process = psutil.Process()
+        available = sorted(process.cpu_affinity())
+        chosen = available[-cores:] if cores < len(available) else available
+        process.cpu_affinity(chosen)
+        return _describe(chosen, len(available)), True
+    except Exception:  # No psutil, or no affinity on this system (macOS).
+        return f"not pinned: this system cannot pin to a core, so at most {cores} file{'s' if cores != 1 else ''} at a time", False
+
+
+def _describe(chosen, available):
+    names = ", ".join(str(core) for core in chosen)
+    return (f"core {names}" if len(chosen) == 1 else f"cores {names}") + f" of {available}"
 
 
 # ---- Terminal ---------------------------------------------------------------------------------------------------------
@@ -410,6 +446,7 @@ def main(argv=None):
     parser.add_argument("-o", "--output", help="report file, or a folder for corruption-report-<time>.md (default: DEST when files were moved or copied, else the current folder)")
     parser.add_argument("-s", "--strict", action="store_true", help="also report files that read but have no video stream or a zero duration")
     parser.add_argument("-j", "--jobs", type=int, default=2, help="files tested at once (default 2; keep it low on network shares)")
+    parser.add_argument("--cores", type=int, default=1, metavar="N", help="CPU cores the scan may use (default 1; 0 = no limit)")
     parser.add_argument("-t", "--timeout", type=int, default=60, help="seconds to wait for MediaInfo on one file (default 60)")
     parser.add_argument("-e", "--extensions", default=DEFAULT_EXTENSIONS, help="comma-separated video extensions to test")
     parser.add_argument("-c", "--contains", help="only test files whose path (below the folder given) contains this text, case ignored")
@@ -425,6 +462,10 @@ def main(argv=None):
             return 2
         action, destination = ("move", args.move_to) if args.move_to else ("copy", args.copy_to)
     roots = args.folders or ["."]
+    cpu, pinned = limit_cpu(args.cores)
+    if not pinned and args.cores > 0:
+        # Without pinning, one mediainfo at a time keeps the scan to about one core per --cores.
+        args.jobs = min(args.jobs, args.cores)
 
     mediainfo = shutil.which(args.mediainfo)
     if not mediainfo:
@@ -455,7 +496,7 @@ def main(argv=None):
     # A destination inside a scanned folder is left out of the scan, so files moved there before are not tested again.
     files = find_files(roots, extensions, args.contains, skip_folder=destination if action else None)
     if not args.quiet:
-        print(f"Testing {len(files)} files with MediaInfo {version}, {max(args.jobs, 1)} at a time…", file=sys.stderr)
+        print(f"Testing {len(files)} files with MediaInfo {version}, {max(args.jobs, 1)} at a time ({cpu})…", file=sys.stderr)
 
     # ---- Test
     progress = Progress(len(files), not args.quiet)
@@ -540,7 +581,7 @@ def main(argv=None):
         try:
             path = report_path(output, started)
             run = {"args": args, "roots": roots, "tested": tested, "total": len(files), "started": started, "finished": finished,
-                   "interrupted": interrupted, "version": version, "action": action, "destination": destination}
+                   "interrupted": interrupted, "version": version, "cpu": cpu, "action": action, "destination": destination}
             with open(path, "w", encoding="utf-8", newline="\n") as report:
                 report.write(markdown(failed, run))
             print(f"Report: {os.path.abspath(path)}", file=sys.stderr)

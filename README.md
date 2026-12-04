@@ -141,6 +141,7 @@ rather than wait for an answer nobody gives.
 | `-n`, `--dry-run` | Show and report what would be moved or copied; change nothing |
 | `--flat` | Put every file directly in DEST, instead of `DEST/<scanned folder>/<sub-folders>/file.mkv` |
 | `--no-companions` | Leave subtitles, NFOs and other files that share the video's name behind (by default they go with it) |
+| `--cores N` | CPU cores the scan may use: **1 by default**, `0` for no limit. On Linux the script and every `mediainfo` it starts are pinned to that many cores (the last ones, leaving core 0 to the system); on Windows the same when `psutil` is installed; elsewhere (macOS) it tests at most N files at a time instead |
 | `--on-exist skip\|rename\|overwrite` | When DEST already has the file: skip it (default; safe to run again), keep both (`file (1).mkv`), or overwrite |
 
 All the options of the first script (`--strict`, `-j`, `-t`, `-c`, `-e`, `--mediainfo`, `-o`, `-q`, `--always-write`)
