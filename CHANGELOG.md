@@ -3,6 +3,9 @@
 ## Unreleased
 
 - `tools/corruption_locator.py`: the same MediaInfo check from a terminal, without Shoko, writing a Markdown report.
+- `tools/corruption_locator2.py`: the same, plus `moveto DEST` / `copyto DEST` to move or copy the files that fail,
+  with a confirmation question (or `--yes`), `--dry-run`, folder structure or `--flat`, companion files and
+  `--on-exist`.
 
 ## 0.2.0
 

@@ -115,6 +115,41 @@ A file fails when MediaInfo exits with an error, times out, or finds nothing in 
 stops the scan and still writes a report of what was tested, marked as interrupted. The exit status is 0 when every
 file passed, 1 when some failed and 2 when the scan could not run, so it can be used from cron or another script.
 
+### Version 2: find, then move or copy
+
+[`tools/corruption_locator2.py`](tools/corruption_locator2.py) does the same check and can also move or copy the files
+that fail. Put `moveto DEST` or `copyto DEST` anywhere on the command line; the folders to scan default to the current
+folder:
+
+```bash
+cd "/share/Public/Anime/Anime Movies"
+python3 corruption_locator2.py moveto "/filedestination/newfolder"
+```
+
+```bash
+python3 corruption_locator2.py "/share/Public/Anime/Anime Movies" "/share/Public/Anime/Dubbed Anime" copyto /mnt/backup/bad --strict
+```
+
+After testing, it lists the failed files and asks `Move these N files to DEST? [y/N]`. Nothing is moved before you
+answer `y`. To run it without a terminal (cron, a scheduled task), add `--yes`; without it, the script refuses to start
+rather than wait for an answer nobody gives.
+
+| Option | Meaning |
+|---|---|
+| `moveto DEST`, `copyto DEST` | Move or copy the failed files to DEST, created if needed (also `--move-to DEST` / `--copy-to DEST`) |
+| `-y`, `--yes` | Do it without asking |
+| `-n`, `--dry-run` | Show and report what would be moved or copied; change nothing |
+| `--flat` | Put every file directly in DEST, instead of `DEST/<scanned folder>/<sub-folders>/file.mkv` |
+| `--no-companions` | Leave subtitles, NFOs and other files that share the video's name behind (by default they go with it) |
+| `--on-exist skip\|rename\|overwrite` | When DEST already has the file: skip it (default; safe to run again), keep both (`file (1).mkv`), or overwrite |
+
+All the options of the first script (`--strict`, `-j`, `-t`, `-c`, `-e`, `--mediainfo`, `-o`, `-q`, `--always-write`)
+work the same. The report goes into DEST when files were moved or copied (unless `-o` says otherwise), and records the
+original path, what was done and the new location of every file. A destination inside a scanned folder is left out
+of the scan, so files moved there are not tested again. Moves across drives work (copy, then delete); a copy cut
+short by Ctrl-C is removed, and the files not reached yet stay where they are. The exit status is as in version 1,
+plus 3 when some failed file could not be moved or copied.
+
 ## Installing
 
 Requires Shoko Server 6.0 or later.
