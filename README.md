@@ -6,7 +6,7 @@ A [Shoko Server](https://shokoanime.com) 6 plugin that finds the video files in 
 read: the files behind lines like these in Shoko's log:
 
 ```
-VideoService --- File /share/Public/Anime/Anime Movies/Crusher Joe The Movie (1983)/Crusher Joe The Movie (1983) (BDRip …)[sxales](v2).mkv failed to read MediaInfo
+VideoService --- File /share/Anime Movies/Crusher (1999)/Crusher.mkv failed to read MediaInfo
 ```
 
 Shoko logs the failure and moves on, so the broken files are easy to miss in a big library. This plugin tests the files
@@ -96,7 +96,7 @@ Python 3.9+ and MediaInfo's command-line tool (`apt install mediainfo`, `brew in
 reads files; it never copies or moves them.
 
 ```bash
-python3 tools/corruption_locator.py "/share/Public/Anime/Anime Movies" "/share/Public/Anime/Dubbed Anime" -o ~/reports/
+python3 tools/corruption_locator.py "/share/Anime Movies" "/share/Anime" -o ~/reports/
 ```
 
 | Option | Meaning |
@@ -125,17 +125,17 @@ that fail. Put `moveto DEST` or `copyto DEST` anywhere on the command line; the 
 folder:
 
 ```bash
-cd "/share/Public/Anime/Anime Movies"
+cd "/share/Anime Movies"
 python3 corruption_locator2.py moveto "/filedestination/newfolder"
 ```
 
 ```bash
-python3 corruption_locator2.py "/share/Public/Anime/Anime Movies" "/share/Public/Anime/Dubbed Anime" copyto /mnt/backup/bad --strict
+python3 corruption_locator2.py "/share/Anime Movies" "/share/Anime" copyto /mnt/backup/bad --strict
 ```
 
-By default each file keeps its whole path under the destination, so `/share/Public/Anime/Anime Movies/Show/file.mkv`
+By default each file keeps its whole path under the destination, so `/share/Anime Movies/Show/file.mkv`
 moved to `/filedestination/newfolder` ends up at
-`/filedestination/newfolder/share/Public/Anime/Anime Movies/Show/file.mkv`: you can always tell where it came from,
+`/filedestination/newfolder/share/Anime Movies/Show/file.mkv`: you can always tell where it came from,
 and moving it back is the same path without the destination in front.
 
 After testing, it lists the failed files and asks `Move these N files to DEST? [y/N]`. Nothing is moved before you
