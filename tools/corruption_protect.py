@@ -33,15 +33,17 @@ tested again afterwards: if it still fails, the damaged bytes are put back, leav
 Header backups protect headers. For the rest of the file there are two more tools:
   --par2-videos PERCENT   PAR2 parity for whole videos (kept under DEST next to the header backups): restorefrom rebuilds
                           a file that was cut short or damaged anywhere, as long as no more than about PERCENT % of it is
-                          lost. Needs par2cmdline. Creating it reads every byte (roughly 15-20 MB/s per core with plain
-                          par2), so the first run over a big library takes long; later runs only do new or changed files.
+                          lost. Needs par2cmdline-turbo (used when installed; about 8x faster) or
+                          par2cmdline. Creating it reads every byte, so the first run over a big library takes long;
+                          later runs only do new or changed files.
   salvage                 a file that was cut short and cannot be rebuilt gets a playable copy up to the cut, in
                           DEST/_salvaged/<whole path>: saved header regions written back, an MP4 index that was at the end
                           (and so was lost) put back from the backup, and, with ffmpeg installed, a clean remux.
                           The original is never changed by a salvage.
 None of this is a substitute for a real backup.
 
-Needs Python 3.9+ and the MediaInfo command-line tool (`mediainfo`); nothing else.
+Needs Python 3.9+ and the MediaInfo command-line tool (`mediainfo`). Optional: par2cmdline-turbo or par2cmdline for
+parity, ffmpeg for tidy salvaged copies, 7-Zip or rar for those archive formats.
 
 Exit status: 0 all fine, 1 problems found (failed/damaged files), 2 could not run, 3 some restore did not succeed.
 """
