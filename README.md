@@ -130,6 +130,11 @@ python3 corruption_locator2.py moveto "/filedestination/newfolder"
 python3 corruption_locator2.py "/share/Public/Anime/Anime Movies" "/share/Public/Anime/Dubbed Anime" copyto /mnt/backup/bad --strict
 ```
 
+By default each file keeps its whole path under the destination, so `/share/Public/Anime/Anime Movies/Show/file.mkv`
+moved to `/filedestination/newfolder` ends up at
+`/filedestination/newfolder/share/Public/Anime/Anime Movies/Show/file.mkv`: you can always tell where it came from,
+and moving it back is the same path without the destination in front.
+
 After testing, it lists the failed files and asks `Move these N files to DEST? [y/N]`. Nothing is moved before you
 answer `y`. To run it without a terminal (cron, a scheduled task), add `--yes`; without it, the script refuses to start
 rather than wait for an answer nobody gives.
@@ -139,7 +144,9 @@ rather than wait for an answer nobody gives.
 | `moveto DEST`, `copyto DEST` | Move or copy the failed files to DEST, created if needed (also `--move-to DEST` / `--copy-to DEST`) |
 | `-y`, `--yes` | Do it without asking |
 | `-n`, `--dry-run` | Show and report what would be moved or copied; change nothing |
-| `--flat` | Put every file directly in DEST, instead of `DEST/<scanned folder>/<sub-folders>/file.mkv` |
+| `--layout full` | **Default.** Each file keeps its whole original path under DEST: `/a/b/c/file.ext` moved to `/d/e/destination` becomes `/d/e/destination/a/b/c/file.ext` (on Windows `C:\a\file.ext` becomes `DEST\C\a\file.ext`) |
+| `--layout relative` | `DEST/<scanned folder>/<path below it>`, e.g. `DEST/Anime Movies/Show (1995)/file.mkv` |
+| `--flat` | Every file directly in DEST (same as `--layout flat`) |
 | `--no-companions` | Leave subtitles, NFOs and other files that share the video's name behind (by default they go with it) |
 | `--cores N` | CPU cores the scan may use: **1 by default**, `0` for no limit. On Linux the script and every `mediainfo` it starts are pinned to that many cores (the last ones, leaving core 0 to the system); on Windows the same when `psutil` is installed; elsewhere (macOS) it tests at most N files at a time instead |
 | `--on-exist skip\|rename\|overwrite` | When DEST already has the file: skip it (default; safe to run again), keep both (`file (1).mkv`), or overwrite |

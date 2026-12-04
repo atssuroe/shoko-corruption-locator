@@ -6,6 +6,7 @@ or copies them to another folder, and writes a Markdown report of what it found 
 MediaInfo command-line tool (`mediainfo`); nothing else.
 
     python3 corruption_locator2.py moveto "/filedestination/newfolder"            # scan the current folder
+    # /a/b/c/file.ext is moved to /filedestination/newfolder/a/b/c/file.ext (--layout relative or --flat for others)
     python3 corruption_locator2.py "/share/Anime/Anime Movies" moveto "/share/Anime/_Corrupt"
     python3 corruption_locator2.py /anime/movies /anime/series copyto /mnt/backup/bad --strict
     python3 corruption_locator2.py "/share/Anime"                                 # report only, like version 1
@@ -55,7 +56,7 @@ OUTCOMES = {
 ACTION_WORDS = ("moveto", "copyto", "move-to", "copy-to")
 
 # Options followed by a value: a "moveto" right after one of these is that value, not the action.
-VALUE_OPTIONS = ("-o", "--output", "-c", "--contains", "-e", "--extensions", "-j", "--jobs", "-t", "--timeout",
+VALUE_OPTIONS = ("--layout", "-o", "--output", "-c", "--contains", "-e", "--extensions", "-j", "--jobs", "-t", "--timeout",
                  "--mediainfo", "--on-exist", "--move-to", "--copy-to")
 
 
@@ -125,18 +126,40 @@ def probe(path, mediainfo, timeout, strict):
 # ---- Moving and copying -----------------------------------------------------------------------------------------
 
 def safe_part(name):
-    cleaned = "".join("_" if character in '<>:"/\\|?*' or ord(character) < 32 else character for character in name).strip()
-    return cleaned or "_"
+    """A folder or file name as the destination's system allows it: unchanged, except what it cannot store."""
+    forbidden = '<>:"/\\|?*' if os.name == "nt" else "/"
+    cleaned = "".join("_" if character in forbidden or character == "\0" or (os.name == "nt" and ord(character) < 32) else character for character in name)
+    return cleaned if cleaned.strip() else "_"
 
 
-def target_path(entry, destination, flat):
-    """Where a failed file goes: destination/<scanned folder>/<path below it>, or destination/<file> when flat."""
+def target_path(entry, destination, layout):
+    """
+    Where a failed file goes:
+      full      destination/<the file's whole path>   /a/b/c/file.ext -> destination/a/b/c/file.ext (default)
+      relative  destination/<scanned folder>/<path below it>
+      flat      destination/<file>
+    """
     name = os.path.basename(entry["path"])
-    if flat:
+    if layout == "flat":
         return os.path.join(destination, name)
+    if layout == "full":
+        return os.path.join(destination, *[safe_part(part) for part in full_path_parts(entry["path"])])
     relative = os.path.relpath(entry["path"], entry["root"])
     parts = [part for part in relative.split(os.sep) if part not in ("", ".", "..")]
     return os.path.join(destination, safe_part(entry["folder"]), *parts)
+
+
+def full_path_parts(path, pathmod=os.path):
+    """
+    The folders and name of a file's whole path, for mirroring it under the destination: /a/b/c/file.ext gives
+    a, b, c, file.ext; C:\\a\\file.ext gives C, a, file.ext; \\\\server\\share\\a\\file.ext gives server, share, a, file.ext.
+    """
+    drive, rest = pathmod.splitdrive(pathmod.abspath(path))
+    separators = {pathmod.sep, pathmod.altsep} - {None}
+    for separator in separators - {"/"}:
+        drive, rest = drive.replace(separator, "/"), rest.replace(separator, "/")
+    parts = [part.rstrip(":") for part in drive.split("/") if part.rstrip(":")]
+    return parts + [part for part in rest.split("/") if part not in ("", ".", "..")]
 
 
 def resolve_conflict(wanted, mode):
@@ -187,9 +210,9 @@ def transfer(source, target, move, overwrite):
         raise
 
 
-def relocate(entry, destination, move, flat, with_companions, conflict, extensions, dry_run):
+def relocate(entry, destination, move, layout, with_companions, conflict, extensions, dry_run):
     """Moves or copies one failed file and its companions, recording the outcome on the entry."""
-    wanted = target_path(entry, destination, flat)
+    wanted = target_path(entry, destination, layout)
     if os.path.realpath(wanted) == os.path.realpath(entry["path"]):
         entry.update(outcome="exists", detail_action="The file is already at the destination.")
         return
@@ -440,7 +463,10 @@ def main(argv=None):
     parser.add_argument("--copy-to", metavar="DEST", help="same as `copyto DEST`")
     parser.add_argument("-y", "--yes", action="store_true", help="move or copy without asking first (needed without a terminal)")
     parser.add_argument("-n", "--dry-run", action="store_true", help="show and report what would be moved or copied, and change nothing")
-    parser.add_argument("--flat", action="store_true", help="put every file directly in DEST instead of DEST/<folder>/<sub-folders>/")
+    parser.add_argument("--layout", choices=("full", "relative", "flat"), default="full",
+                        help="where files go in DEST: full = DEST/<whole original path> (default: /a/b/c/file.ext -> DEST/a/b/c/file.ext); "
+                             "relative = DEST/<scanned folder>/<path below it>; flat = all directly in DEST")
+    parser.add_argument("--flat", action="store_const", const="flat", dest="layout", help="same as --layout flat")
     parser.add_argument("--no-companions", action="store_true", help="leave subtitles and other files that share the video's name behind")
     parser.add_argument("--on-exist", choices=("skip", "rename", "overwrite"), default="skip", help="when DEST already has the file: skip (default), rename (keep both) or overwrite")
     parser.add_argument("-o", "--output", help="report file, or a folder for corruption-report-<time>.md (default: DEST when files were moved or copied, else the current folder)")
@@ -554,7 +580,7 @@ def main(argv=None):
                         entry.update(outcome="not-attempted", detail_action="Stopped with Ctrl-C.")
                         continue
                     try:
-                        relocate(entry, destination, action == "move", args.flat, not args.no_companions, args.on_exist, extensions, args.dry_run)
+                        relocate(entry, destination, action == "move", args.layout, not args.no_companions, args.on_exist, extensions, args.dry_run)
                     except KeyboardInterrupt:
                         stopped = True
                         entry.update(outcome="not-attempted", detail_action="Stopped with Ctrl-C; the file was left where it was.")
