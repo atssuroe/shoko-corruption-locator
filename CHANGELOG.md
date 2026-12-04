@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tools/corruption_locator.py`: the same MediaInfo check from a terminal, without Shoko, writing a Markdown report.
+
 ## 0.2.0
 
 - **Copy or move from the results.** Tick files in the results (or select all), choose Copy or Move and a

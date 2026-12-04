@@ -88,6 +88,33 @@ results stay on the plugin's page (also after a restart) and can be downloaded t
 
 Only one scan runs at a time. The page and its API (`/api/plugin/shoko-corruption-locator/…`) are for administrators.
 
+## Without Shoko: the terminal script
+
+[`tools/corruption_locator.py`](tools/corruption_locator.py) runs the same check from a terminal on any machine with
+Python 3.9+ and MediaInfo's command-line tool (`apt install mediainfo`, `brew install media-info`, or
+[mediaarea.net](https://mediaarea.net/en/MediaInfo/Download)), and writes the same kind of Markdown report. It only
+reads files; it never copies or moves them.
+
+```bash
+python3 tools/corruption_locator.py "/share/Public/Anime/Anime Movies" "/share/Public/Anime/Dubbed Anime" -o ~/reports/
+```
+
+| Option | Meaning |
+|---|---|
+| `-o PATH` | The report file, or a folder for `corruption-report-<time>.md` (default: the current folder) |
+| `-s`, `--strict` | Also report files that read but have no video stream or a zero duration |
+| `-j N` | Files tested at once (default 2; keep it low on network shares) |
+| `-t SECONDS` | How long to wait for MediaInfo on one file (default 60) |
+| `-c TEXT` | Only files whose path below the folder contains this text |
+| `-e mkv,mp4,…` | The video extensions to test (default: Shoko's list) |
+| `--mediainfo PATH` | A `mediainfo` that is not on the `PATH` |
+| `--always-write` | Write a report even when nothing failed |
+| `-q` | Quiet: no progress line or list on screen |
+
+A file fails when MediaInfo exits with an error, times out, or finds nothing in the file but the file itself. Ctrl-C
+stops the scan and still writes a report of what was tested, marked as interrupted. The exit status is 0 when every
+file passed, 1 when some failed and 2 when the scan could not run, so it can be used from cron or another script.
+
 ## Installing
 
 Requires Shoko Server 6.0 or later.
