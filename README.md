@@ -161,6 +161,49 @@ of the scan, so files moved there are not tested again. Moves across drives work
 short by Ctrl-C is removed, and the files not reached yet stay where they are. The exit status is as in version 1,
 plus 3 when some failed file could not be moved or copied.
 
+### Version 3: back up headers, and restore damaged ones
+
+A video whose header is damaged is unplayable even though almost all of its data is fine.
+[`tools/corruption_locator3.py`](tools/corruption_locator3.py) saves the header data of every video that reads
+correctly, checks the files against those backups later, and writes a saved header back into a file whose header was
+damaged.
+
+```bash
+python3 corruption_locator3.py "/media/Movies" "/media/TV Shows" backupto "/backup/headers"
+python3 corruption_locator3.py verifyfrom "/backup/headers"
+python3 corruption_locator3.py restorefrom "/backup/headers"
+```
+
+What is saved for each file: for **MKV/WebM** everything before the first block of video (EBML header, segment info,
+tracks, chapters, attached fonts), plus the cues, tags and other elements the seek head points to further on; for
+**MP4/MOV** every top-level box except the media data (so the `moov` index is saved wherever it is, also at the end);
+for **AVI** every chunk except the movie data (`hdrl`, `idx1`); and for every file the first and last MiB too
+(`--head`, `--tail`), so other formats are covered. That is usually 1–2 MiB per file, more for MKVs with many fonts
+(at most `--max-size`, 64 MiB). Backups mirror the whole path: `/a/b/c/file.mkv` is saved as
+`DEST/a/b/c/file.mkv.sclhdr`, which also records the file's size, modification time, a SHA-256 of every saved region
+and what MediaInfo saw (format and tracks).
+
+- **`backupto`** only backs up files that pass the MediaInfo check, and re-reads only files whose size or modification
+  time changed, so regular runs (e.g. nightly from cron; backing up asks nothing) are quick. A file that now
+  fails keeps its earlier backup; when a changed file is backed up again, the previous backup is kept as `.prev`.
+- **`verifyfrom`** reads only the saved regions of each file and compares them; it needs no MediaInfo and changes
+  nothing. Folders after the command limit it; without them it checks every file in the backup.
+- **`restorefrom`** writes the saved regions back only into files that are the same size as when backed up, whose
+  saved regions differ, and that look damaged: MediaInfo cannot read them, or sees a different format or different
+  tracks than at backup time, or their header changed although the file was not modified since (disk damage leaves the
+  modification time alone; edits do not). A file that was edited and still reads as before is left alone
+  (`--force` restores it anyway). The damaged bytes are saved next to the backup first (`.damaged-<time>`), and the
+  file is tested again afterwards; if it does not read as it did, the damaged bytes are put back and the file is left
+  exactly as it was. It asks before changing anything (`--yes` to skip, `--dry-run` to only see).
+
+**Limits.** This repairs damage to the parts it saved. A file that was cut short, or whose damage is in the media data,
+cannot be repaired this way (MKV and MP4 players usually skip over damaged data in the middle, but not a damaged
+header). It is not a substitute for a real backup; on a Synology NAS, Btrfs data checksums with regular data scrubbing
+(and, for important files, a second copy) protect the whole file.
+
+Options shared with the other scripts: `-j`, `--cores` (one core by default), `-t`, `-e`, `-c`, `--include-hidden`,
+`--mediainfo`, `-o`, `-q`.
+
 ## Installing
 
 Requires Shoko Server 6.0 or later.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `tools/corruption_locator3.py`: backs up the header data of every video that reads correctly (`backupto`), checks
+  files against those backups (`verifyfrom`), and writes a saved header back into damaged files (`restorefrom`),
+  keeping the damaged bytes and undoing the restore if the file still does not read as it did.
 - Both terminal scripts skip hidden files and folders, which includes macOS's `._name.mkv` AppleDouble files (Mac
   metadata, not video: they always failed the check and were moved), and NAS system folders such as `@eaDir` and
   `#recycle`. `--include-hidden` tests them too.
