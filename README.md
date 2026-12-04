@@ -196,6 +196,28 @@ and what MediaInfo saw (format and tracks).
   file is tested again afterwards; if it does not read as it did, the damaged bytes are put back and the file is left
   exactly as it was. It asks before changing anything (`--yes` to skip, `--dry-run` to only see).
 
+**A packed copy with parity.** `backupto` can also pack the backups it wrote into
+`DEST/_archives/headers-<time>.<ext>` and protect that archive against damage:
+
+```bash
+python3 corruption_locator3.py "/media/Movies" backupto "/backup/headers" --archive 7z --par2 10
+```
+
+| Option | Meaning |
+|---|---|
+| `--archive zip` / `tar.xz` | Made by Python itself; nothing to install |
+| `--archive 7z` | Needs 7-Zip (`7z`, `7zz` or `7za`) |
+| `--archive rar` | Needs RARLAB's `rar` (shareware; nothing free can create RAR files). Gets RAR's own recovery record, `--recovery` percent (default 5), which `rar r` uses to repair the archive |
+| `--par2 PERCENT` | Creates PAR2 recovery files next to the archive with [par2cmdline](https://github.com/Parchive/par2cmdline) (`apt install par2`, `brew install par2`), able to repair damage to about PERCENT % of it. Implies `--archive zip` when no format is given |
+| `--archive-all` | Pack every backup, not only the ones written this run (the first run writes them all) |
+
+Each run makes a new archive of what it wrote, so the archives together hold every version; the loose `.sclhdr` files
+stay, since `verifyfrom` and `restorefrom` use them. `verifyfrom` also tests every archive (with its PAR2 files when
+there are some) and prints the command that repairs a damaged one (`par2 repair …` or `rar r …`); extracting an
+archive into DEST puts its backups back where they belong. Header backups compress only somewhat (video headers are
+mostly binary; fonts and subtitles compress well). PAR2 is not part of a Synology's DSM: it needs a package from a
+third-party source (Entware, Docker), or can be made on another computer from the archives.
+
 **Limits.** This repairs damage to the parts it saved. A file that was cut short, or whose damage is in the media data,
 cannot be repaired this way (MKV and MP4 players usually skip over damaged data in the middle, but not a damaged
 header). It is not a substitute for a real backup; on a Synology NAS, Btrfs data checksums with regular data scrubbing

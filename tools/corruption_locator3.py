@@ -9,6 +9,7 @@ overwrite) can be written back.
     python3 corruption_locator3.py "/media/Movies" "/media/TV Shows" backupto "/backup/headers"
     python3 corruption_locator3.py verifyfrom "/backup/headers"                   # check every backed-up file
     python3 corruption_locator3.py restorefrom "/backup/headers"                  # repair the damaged ones
+    python3 corruption_locator3.py backupto "/backup/headers" --archive 7z --par2 10  # also a packed copy with parity
 
 What is saved per file ("regions"):
   MKV/WebM   everything before the first cluster (EBML header, segment info, tracks, chapters, attachments such
@@ -517,6 +518,130 @@ def restore_one(video, target, info, args, mediainfo, stamp):
     return "not-repaired", f"writing the header back did not help ({after}); the file was put back exactly as it was"
 
 
+# ---- Archives with parity -----------------------------------------------------------------------------------------
+
+ARCHIVE_FOLDER = "_archives"
+ARCHIVE_EXTENSIONS = {"zip": ".zip", "tar.xz": ".tar.xz", "7z": ".7z", "rar": ".rar"}
+
+
+def find_tool(*names):
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def make_archive(destination, members, kind, stamp, recovery, cores):
+    """
+    Packs the backup files `members` (paths inside destination) into destination/_archives/headers-<stamp>.<ext>,
+    keeping their paths, so extracting it into the destination puts them back. Returns the archive's path.
+    """
+    folder = os.path.join(destination, ARCHIVE_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    archive = os.path.join(folder, f"headers-{stamp}{ARCHIVE_EXTENSIONS[kind]}")
+    number = 1
+    while os.path.exists(archive):
+        archive = os.path.join(folder, f"headers-{stamp}-{number}{ARCHIVE_EXTENSIONS[kind]}")
+        number += 1
+    relative = [os.path.relpath(member, destination) for member in members]
+    threads = str(cores) if cores > 0 else None
+
+    if kind == "zip":
+        import zipfile
+        with zipfile.ZipFile(archive + ".tmp", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as out:
+            for name in relative:
+                out.write(os.path.join(destination, name), name)
+    elif kind == "tar.xz":
+        import tarfile
+        with tarfile.open(archive + ".tmp", "w:xz") as out:
+            for name in relative:
+                out.add(os.path.join(destination, name), name)
+    else:
+        listing = archive + ".list"
+        with open(listing, "w", encoding="utf-8") as out:
+            out.write("\n".join(relative) + "\n")
+        try:
+            if kind == "7z":
+                tool = find_tool("7z", "7zz", "7za")
+                command = [tool, "a", "-t7z", "-mx=5", "-bd", "-y", "-scsUTF-8"] + ([f"-mmt={threads}"] if threads else []) + [archive + ".tmp", f"@{listing}"]
+            else:
+                tool = find_tool("rar")
+                # -rr: RAR's own recovery record, the parity inside the archive. -ma5: RAR 5 format.
+                command = [tool, "a", "-ma5", "-m3", "-idq", "-y", f"-rr{recovery}%", "-scfl"] \
+                    + ([f"-mt{threads}"] if threads else []) + [archive + ".tmp.rar", f"@{listing}"]
+            result = subprocess.run(command, cwd=destination, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            if result.returncode != 0:
+                raise OSError(f"{os.path.basename(tool)} failed: {result.stdout.decode('utf-8', 'replace').strip()[-500:]}")
+            if kind == "rar":
+                os.replace(archive + ".tmp.rar", archive + ".tmp")
+        finally:
+            os.remove(listing)
+    os.replace(archive + ".tmp", archive)
+    return archive
+
+
+def make_par2(archive, percent, cores):
+    """Creates PAR2 recovery files for the archive: with them, damage up to about `percent` of it can be repaired."""
+    tool = find_tool("par2", "par2create")
+    folder, name = os.path.split(archive)
+    command = [tool, "create", "-q", "-q", f"-r{percent}"] + ([f"-t{cores}"] if cores > 0 else []) + [name + ".par2", name]
+    result = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    if result.returncode != 0:
+        raise OSError(f"par2 failed: {result.stdout.decode('utf-8', 'replace').strip()[-500:]}")
+    return sorted(os.path.join(folder, entry) for entry in os.listdir(folder) if entry.startswith(name) and entry.endswith(".par2"))
+
+
+def check_archives(destination):
+    """
+    Tests every archive in destination/_archives: with its PAR2 files when it has them (and par2 is installed),
+    otherwise by reading it through. Returns (path, status, detail) entries.
+    """
+    folder = os.path.join(destination, ARCHIVE_FOLDER)
+    if not os.path.isdir(folder):
+        return []
+    results, par2 = [], find_tool("par2", "par2verify")
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        kind = next((kind for kind, extension in ARCHIVE_EXTENSIONS.items() if name.endswith(extension)), None)
+        if not kind:
+            continue
+        if par2 and os.path.exists(path + ".par2"):
+            run = subprocess.run([par2, "verify", "-q", "-q", name + ".par2"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            if run.returncode == 0:
+                results.append((path, "archive-ok", "PAR2 verified"))
+            elif run.returncode == 1:
+                results.append((path, "archive-repairable", f"damaged, and PAR2 can repair it: cd \"{folder}\" && par2 repair \"{name}.par2\""))
+            else:
+                results.append((path, "archive-damaged", "damaged beyond what its PAR2 files can repair"))
+            continue
+        try:
+            if kind == "zip":
+                import zipfile
+                with zipfile.ZipFile(path) as archive:
+                    bad = archive.testzip()
+                ok, detail = bad is None, f"damaged member {bad}" if bad else "read through"
+            elif kind == "tar.xz":
+                import tarfile
+                with tarfile.open(path, "r:xz") as archive:
+                    for member in archive:
+                        if member.isfile():
+                            archive.extractfile(member).read()
+                ok, detail = True, "read through"
+            else:
+                tool = find_tool("rar", "unrar") if kind == "rar" else find_tool("7z", "7zz", "7za")
+                if not tool:
+                    results.append((path, "archive-unchecked", f"no {kind} program to test it with"))
+                    continue
+                run = subprocess.run([tool, "t", "-idq" if kind == "rar" else "-bd", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+                ok = run.returncode == 0
+                detail = "tested" + (f" (its RAR recovery record can repair it: cd \"{os.path.dirname(path)}\" && rar r \"{name}\", which writes fixed.{name})" if kind == "rar" and not ok else "")
+        except Exception as error:  # A damaged archive can fail in many ways; each is a failed test.
+            ok, detail = False, f"{type(error).__name__}: {error}"
+        results.append((path, "archive-ok" if ok else "archive-damaged", detail))
+    return results
+
+
 # ---- Output ------------------------------------------------------------------------------------------------------------
 
 def human_size(size):
@@ -545,8 +670,11 @@ LABELS = {
     "differs": "Header differs from the backup", "size-changed": "Size changed: cannot be restored", "missing": "File missing",
     "bad-backup": "Backup unreadable", "repaired": "Repaired", "not-repaired": "Not repaired (file left as it was)",
     "skipped": "Skipped", "would-restore": "Would restore (dry run)",
+    "archive-ok": "Archive intact", "archive-repairable": "Archive damaged, repairable with PAR2",
+    "archive-damaged": "Archive damaged", "archive-unchecked": "Archive not tested",
 }
-PROBLEMS = {"failed", "failed-kept", "error", "differs", "size-changed", "missing", "bad-backup", "not-repaired"}
+PROBLEMS = {"failed", "failed-kept", "error", "differs", "size-changed", "missing", "bad-backup", "not-repaired",
+            "archive-repairable", "archive-damaged"}
 
 
 def write_report(path, title, command, results, started, roots, destination, extra):
@@ -670,6 +798,12 @@ def main(argv=None):
     parser.add_argument("--head", type=int, default=1, metavar="MIB", help="also save the first MIB MiB of every file (default 1)")
     parser.add_argument("--tail", type=int, default=1, metavar="MIB", help="also save the last MIB MiB of every file (default 1)")
     parser.add_argument("--max-size", type=int, default=64, metavar="MIB", help="save at most this much per file (default 64; MKV fonts can be large)")
+    parser.add_argument("--archive", choices=sorted(ARCHIVE_EXTENSIONS), help="backupto: also pack the backups written this run into DEST/_archives/headers-<time>.<ext> "
+                        "(zip and tar.xz need nothing else; 7z needs 7-Zip; rar needs RARLAB's rar and gets a recovery record)")
+    parser.add_argument("--archive-all", action="store_true", help="backupto: pack every backup into the archive, not only the ones written this run")
+    parser.add_argument("--par2", type=int, metavar="PERCENT", help="backupto: create PAR2 recovery files for the archive, able to repair damage to about PERCENT%% of it "
+                        "(needs par2cmdline; implies --archive zip when no --archive is given)")
+    parser.add_argument("--recovery", type=int, default=5, metavar="PERCENT", help="--archive rar: size of RAR's own recovery record (default 5)")
     parser.add_argument("-o", "--output", help="the report file, or a folder for it (default: the backup folder)")
     parser.add_argument("-j", "--jobs", type=int, default=2, help="files handled at once (default 2)")
     parser.add_argument("--cores", type=int, default=1, metavar="N", help="CPU cores to use (default 1; 0 = no limit)")
@@ -695,6 +829,20 @@ def main(argv=None):
     if command != "backup" and not os.path.isdir(destination):
         print(f"error: the backup folder {destination} does not exist.", file=sys.stderr)
         return 2
+    if args.par2 is not None and not args.archive:
+        args.archive = "zip"
+    if args.archive and command == "backup":
+        needed = {"7z": ("7z", "7zz", "7za"), "rar": ("rar",)}.get(args.archive)
+        if needed and not find_tool(*needed):
+            print(f"error: --archive {args.archive} needs the {needed[0]} program, which was not found"
+                  + (" (RARLAB's rar is shareware: https://www.rarlab.com/download.htm)" if args.archive == "rar" else " (apt install p7zip-full, or https://7-zip.org)") + ".", file=sys.stderr)
+            return 2
+        if args.par2 is not None and not find_tool("par2", "par2create"):
+            print("error: --par2 needs par2cmdline (apt install par2, brew install par2, or https://github.com/Parchive/par2cmdline).", file=sys.stderr)
+            return 2
+        if args.par2 is not None and not 1 <= args.par2 <= 100:
+            print("error: --par2 takes a percentage from 1 to 100.", file=sys.stderr)
+            return 2
     if command == "restore" and not args.yes and not args.dry_run and not sys.stdin.isatty():
         print("error: to restore without a terminal to answer the question, add --yes (or --dry-run to only see what would happen).", file=sys.stderr)
         return 2
@@ -715,7 +863,7 @@ def main(argv=None):
         if hidden:
             say(f"Skipping {hidden} hidden file{'s' if hidden != 1 else ''} (such as macOS '._' metadata files).")
         say(f"Backing up the headers of {len(files)} files to {destination}, {jobs} at a time ({cpu})…")
-        progress, saved = Progress(len(files), not args.quiet, "checked"), 0
+        progress, saved, written = Progress(len(files), not args.quiet, "checked"), 0, []
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
                 futures = {pool.submit(backup_one, video, destination, args, mediainfo): video for video in files}
@@ -723,6 +871,8 @@ def main(argv=None):
                     video = futures[future]
                     result, detail, size = future.result()
                     saved += size
+                    if result in ("new", "updated"):
+                        written.append(backup_path(destination, video))
                     results.append((video, result, detail))
                     progress.tick(video)
         except KeyboardInterrupt:
@@ -737,8 +887,33 @@ def main(argv=None):
         say(f"{counts['new']} new, {counts['updated']} updated, {counts['unchanged']} unchanged; "
             f"{counts['failed'] + counts['failed-kept']} failed the check, {counts['error']} errors. {human_size(saved)} saved this run.")
         extra = [("Saved this run", human_size(saved)), ("CPU", cell(cpu))] + ([("Dry run", "nothing was written")] if args.dry_run else [])
+        if args.archive and not args.dry_run:
+            members = written
+            if args.archive_all:
+                members = []
+                for folder, subfolders, names in os.walk(destination):
+                    subfolders[:] = sorted(name for name in subfolders if name != ARCHIVE_FOLDER)
+                    members += [os.path.join(folder, name) for name in sorted(names) if name.endswith(BACKUP_SUFFIX)]
+            if not members:
+                say("No backup was written this run, so no archive was made (--archive-all packs every backup).")
+            else:
+                try:
+                    say(f"Packing {len(members)} backups into a {args.archive} archive…")
+                    archive = make_archive(destination, members, args.archive, stamp, args.recovery, args.cores)
+                    extra.append(("Archive", f"{code(archive)} ({len(members)} backups, {human_size(os.path.getsize(archive))})"
+                                  + (f", RAR recovery record {args.recovery}%" if args.archive == "rar" else "")))
+                    say(f"Archive: {archive} ({human_size(os.path.getsize(archive))})")
+                    if args.par2 is not None:
+                        say(f"Creating PAR2 recovery files ({args.par2}%)…")
+                        parity = make_par2(archive, args.par2, args.cores)
+                        extra.append(("PAR2", f"{len(parity)} files, {human_size(sum(os.path.getsize(path) for path in parity))}, {args.par2}% recovery"))
+                        say(f"PAR2: {len(parity)} files next to the archive, {human_size(sum(os.path.getsize(path) for path in parity))}.")
+                except OSError as error:
+                    print(f"error: the archive could not be made: {error}", file=sys.stderr)
+                    extra.append(("Archive", cell(f"failed: {error}")))
+                    status = 3
         title = "header backup"
-        status = 1 if any(result in PROBLEMS for _, result, _ in results) else 0
+        status = max(status, 1 if any(result in PROBLEMS for _, result, _ in results) else 0)
 
     else:
         roots = [os.path.abspath(root) for root in args.folders]
@@ -758,6 +933,10 @@ def main(argv=None):
 
         if command == "verify":
             results = [(video, result, detail) for _, video, result, detail, _ in compared]
+            archives = check_archives(destination)
+            results += archives
+            if archives:
+                say(f"{sum(1 for _, r, _ in archives if r == 'archive-ok')} of {len(archives)} archives intact.")
             for video, result, detail in sorted(results):
                 if result in PROBLEMS:
                     say(f"{LABELS[result].upper()}  {video}  ({detail})")
