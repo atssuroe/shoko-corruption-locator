@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Shoko-free core: the scan engine, file copy/move and the report writers. Must never reference Shoko. -->
+  <PropertyGroup>
+    <RootNamespace>ShokoCorruptionLocator.Core</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShokoCorruptionLocator.Core.Tests" />
+  </ItemGroup>
+</Project>

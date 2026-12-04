@@ -1,0 +1,110 @@
+<p align="center"><img src="assets/social-banner.png" alt="Shoko Corruption Locator: find the video files MediaInfo can't read"></p>
+
+# Shoko Corruption Locator
+
+A [Shoko Server](https://shokoanime.com) 6 plugin that finds the video files in your library that MediaInfo cannot
+read: the files behind lines like these in Shoko's log:
+
+```
+VideoService --- File /share/Public/Anime/Anime Movies/Crusher Joe The Movie (1983)/Crusher Joe The Movie (1983) (BDRip …)[sxales](v2).mkv failed to read MediaInfo
+```
+
+Shoko logs the failure and moves on, so the broken files are easy to miss in a big library. This plugin tests the files
+on purpose, lists every one that fails, and can then:
+
+- **copy** or **move** them to a folder of your choice, and/or
+- write a **report** (Markdown, CSV or plain text) of what failed and what was done.
+
+The two are independent. For example:
+
+| You want to… | Folders | Action | Report |
+|---|---|---|---|
+| Check one folder and keep copies of the bad files to inspect | *Anime Movies* | Copy | none |
+| Quarantine every bad file in the library, with a record of where each came from | all | Move | Markdown, written next to the moved files |
+| Just get a list to look at | *Dubbed Anime* | Leave | CSV or text, in a folder you choose |
+
+## How it tests a file
+
+| Check | What it does | When to use it |
+|---|---|---|
+| **Live** (default) | Asks Shoko to read the file's MediaInfo again, exactly as its import does (`IVideoService.ReadMediaInfoFromPath`). A file fails when the read returns nothing. | The real test. It opens every file, so a large library takes a while; lower *Files at once* on network shares. |
+| **Quick** | Lists the files for which Shoko has no MediaInfo stored. Opens nothing. | A fast first look. A file Shoko has not read yet also shows up here, so check with Live before moving. |
+
+Options:
+
+- **Strict**: also report files MediaInfo *can* read but that have no video stream or a duration of zero.
+- **Report missing files**: also list files Shoko knows about that are no longer on disk (never copied or moved).
+- **Path contains**: only test files whose path inside the managed folder contains some text, e.g. `Lupin III`.
+
+A file that cannot be opened at all (permissions, I/O error) is listed as *Error while reading*, with the error.
+
+## Copying and moving
+
+- **Destination folder**: any absolute path on the Shoko server; it is created if needed. The field suggests your
+  managed folders, but a folder **outside** them is usually better: Shoko imports whatever lands in a managed folder
+  and would try (and fail) to read it again. The page warns you when the destination is inside one.
+- **Keep folder structure** (default on): `destination/Anime Movies/Macross (1984)/Macross (1984).mkv`. Off: every
+  file directly in the destination.
+- **Include companion files** (default on): files next to the video that start with its name, such as
+  `Show - 01.en.ass` or `Show - 01.nfo`, go with it. Other videos (`Show - 01.v2.mkv`) never do.
+- **If the file exists**: *Skip* (default; safe to run again), *Keep both* (adds ` (1)`), or *Overwrite*.
+- **Tell Shoko about moved files** (default on): after a move, Shoko is asked to look at the old path so it drops the
+  record straight away instead of waiting for the next scan. Your AniDB MyList is left alone.
+- Moves across drives work (the file is copied, then the original deleted). Nothing is copied or moved after a scan is
+  cancelled.
+
+## Reports
+
+| Format | Contents |
+|---|---|
+| Markdown (`.md`) | Settings and counts, a summary by problem, and a table of every file: name, managed folder, full path, size, problem, and (when copying/moving) the outcome and new location. File names are code-formatted so `[group](v2)` stays text. |
+| CSV (`.csv`) | One row per file: `Folder, RelativePath, FileName, FullPath, SizeBytes, Problem, Detail, Action, ActionDetail, NewPath, CompanionFiles`. UTF-8 with a byte order mark, so Excel shows Japanese names correctly. |
+| Text (`.txt`) | A few `#` comment lines, then one full (original) path per line, for scripts. |
+
+Reports are named after the scan's start time, `corruption-report-20261204-073642.md`, and never overwrite an older
+one. The *Report folder* defaults to the destination folder. Whether or not a report file was written, the last
+results stay on the plugin's page (also after a restart) and can be downloaded there in any of the three formats.
+
+## Using it
+
+1. Install the plugin (below) and restart Shoko.
+2. Open **Settings → Plugins → Shoko Corruption Locator**.
+3. Tick the folders to scan (none = all), choose the check, what to do with failures, and the report.
+4. **Run scan**. Progress shows on the page; **Cancel scan** stops after the files being read at that moment.
+5. **Save as defaults** stores the form. The saved settings are also what the scheduled action
+   **Shoko Corruption Locator: Scan With Saved Settings** runs, so you can schedule a regular check from Shoko's
+   scheduled actions (it is manual-only until you do).
+
+Only one scan runs at a time. The page and its API (`/api/plugin/shoko-corruption-locator/…`) are for administrators.
+
+## Installing
+
+Requires Shoko Server 6.0 or later.
+
+- **From the plugin browser**: add this repository's manifest as a plugin source in Shoko:
+  `https://raw.githubusercontent.com/atssuroe/shoko-corruption-locator/metadata/manifest.json`
+  (the repository must be public for Shoko to read it).
+- **By hand**: download `ShokoCorruptionLocator-vX.Y.Z-any.zip` from the
+  [releases](https://github.com/atssuroe/shoko-corruption-locator/releases), unzip it into a folder in Shoko's
+  `plugins` folder, and restart Shoko.
+
+## Building
+
+```bash
+dotnet test ShokoCorruptionLocator.slnx
+```
+
+The .NET 10 SDK is needed. `src/ShokoCorruptionLocator.Core` holds the scan engine, copy/move and report writers and
+does not reference Shoko; `src/ShokoCorruptionLocator.Plugin` is the Shoko-facing half (settings, scan service,
+scheduled action, page and API).
+
+### Releasing
+
+Push an annotated version tag (`git tag -a v0.1.0 -m "notes"` then `git push origin v0.1.0`) or publish a GitHub
+release with a version tag. The `release` workflow runs the tests, builds the zip with `shoko-build`, attaches it to
+the release, and records it in `manifest.json` on the `metadata` branch, which Shoko's plugin browser reads.
+Tags with a suffix (`v0.2.0-beta.1`) go to the Dev channel.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

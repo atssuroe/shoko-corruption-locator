@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <PackageReference Include="Moq" Version="4.20.72" />
+    <!-- The plugin excludes Shoko's runtime assets (the server supplies them); the tests need the real assembly. -->
+    <PackageReference Include="Shoko.Abstractions" Version="6.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\ShokoCorruptionLocator.Plugin\ShokoCorruptionLocator.Plugin.csproj" />
+  </ItemGroup>
+</Project>

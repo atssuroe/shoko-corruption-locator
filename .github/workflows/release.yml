@@ -1,0 +1,170 @@
+name: release
+
+# Publishes a plugin release, started either way:
+#   - publish a GitHub release whose tag is a version, e.g. v1.0.0; or
+#   - push an annotated version tag: git tag -a v1.1.0 -F notes.md, then
+#     git push origin v1.1.0. The release is created here, with the tag's
+#     message as its notes, once the tests pass and the zip is built.
+# Builds the plugin with shoko-build, uploads the zip to the release, and
+# records the release in manifest.json on the `metadata` branch, which is
+# the URL Shoko's plugin browser reads:
+#   https://raw.githubusercontent.com/<owner>/<repo>/metadata/manifest.json
+#
+# Adapted from revam/dotnet-shoko-plugin-release-exporter's release workflow.
+
+on:
+  release:
+    types: [published]
+  push:
+    tags: ["v*"]
+
+env:
+  TAG: ${{ github.event.release.tag_name || github.ref_name }}
+  METADATA_BRANCH: metadata
+  MANIFEST_PATH: manifest.json
+  ASSET_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download
+
+# One run per tag at a time: a release published in the UI with a new tag
+# also pushes that tag.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # The version comes from the tag, so the tag must be one: v1.2.3, or
+      # v1.2.3-beta.1 for the Dev channel. Anything else stops here, before
+      # anything is built or published.
+      - name: Check the tag
+        run: |
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Not a version tag::The release tag is '${TAG}'. Use a version tag such as v1.0.0 (or v1.1.0-beta.1 for a Dev release): delete this release and its tag, then publish a new release with a version tag."
+            exit 1
+          fi
+
+      # A tag pushed by the UI's "new release" form also arrives as a push,
+      # but its release already exists and its `release` event builds it, so
+      # that push run stops here. A release this workflow created itself (an
+      # earlier run that failed later) is built again.
+      - name: Decide whether this run builds
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          build=true
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            author=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json author --jq .author.login 2>/dev/null || true)
+            if [[ -n "${author}" && "${author}" != "github-actions[bot]" && "${author}" != "github-actions" && "${author}" != "app/github-actions" ]]; then
+              echo "Release ${TAG} was published by ${author}; its release event builds it."
+              build=false
+            fi
+          fi
+          echo "build=${build}" >> "${GITHUB_OUTPUT}"
+
+      - if: steps.gate.outputs.build == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - if: steps.gate.outputs.build == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # Tests gate the release: nothing is published from a red build.
+      - if: steps.gate.outputs.build == 'true'
+        name: Test
+        run: dotnet test ShokoCorruptionLocator.slnx -c Release
+
+      # The live manifest replaces the stub, so the new release is added to
+      # the published list instead of a list of one. No fallback: the branch
+      # is seeded once by hand, and a missing branch stops the run here.
+      - if: steps.gate.outputs.build == 'true'
+        name: Fetch the live manifest
+        run: |
+          git fetch --no-tags origin "+refs/heads/${METADATA_BRANCH}:refs/remotes/origin/${METADATA_BRANCH}"
+          git show "origin/${METADATA_BRANCH}:${MANIFEST_PATH}" > "${MANIFEST_PATH}"
+
+      # Through the environment or git, never interpolated into the script,
+      # so backticks or $( in the notes cannot run as commands.
+      - if: steps.gate.outputs.build == 'true'
+        name: Read the release notes
+        env:
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
+            printf '%s' "${RELEASE_BODY}" > "${RUNNER_TEMP}/release-notes.md"
+          else
+            git fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+            git tag -l --format='%(contents)' "${TAG}" > "${RUNNER_TEMP}/release-notes.md"
+          fi
+
+      - if: steps.gate.outputs.build == 'true'
+        name: Restore the build tool
+        run: dotnet tool restore
+
+      # The version comes from the tag (v1.2.3 -> 1.2.3). Every shoko-build
+      # flag goes before the bare `--`; after it, `-p:` is MSBuild's. Before
+      # it, `-p` would be shoko-build's --prune.
+      - if: steps.gate.outputs.build == 'true'
+        name: Build and package
+        working-directory: src/ShokoCorruptionLocator.Plugin
+        run: |
+          VERSION="${TAG#v}"
+          CHANNEL=Stable
+          case "${VERSION}" in *-*) CHANNEL=Dev ;; esac
+          dotnet shoko-build \
+            --configuration Release \
+            --channel "${CHANNEL}" \
+            --tag "${TAG}" \
+            --release-notes-path "${RUNNER_TEMP}/release-notes.md" \
+            --manifest "${GITHUB_WORKSPACE}/${MANIFEST_PATH}" \
+            --output "${GITHUB_WORKSPACE}/dist/ShokoCorruptionLocator-{tag}-{runtime}.zip" \
+            --url "${ASSET_BASE_URL}/{tag}/ShokoCorruptionLocator-{tag}-{runtime}.zip" \
+            -- "-p:Version=${VERSION}" "-p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}"
+
+      # Only after the tests passed and the zip built, so a failed run leaves
+      # no empty release behind. A tag with a suffix makes a pre-release.
+      - if: steps.gate.outputs.build == 'true' && github.event_name == 'push'
+        name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${TAG} exists from an earlier run."
+          else
+            prerelease=()
+            case "${TAG}" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TAG}" \
+              --notes-file "${RUNNER_TEMP}/release-notes.md" "${prerelease[@]}"
+          fi
+
+      - if: steps.gate.outputs.build == 'true'
+        name: Upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${TAG}" dist/*.zip --clobber --repo "${GITHUB_REPOSITORY}"
+
+      # The only push, and only to the metadata branch, so main never gets
+      # bot commits. Guarded: a re-run producing the same manifest is not
+      # an error.
+      - if: steps.gate.outputs.build == 'true'
+        name: Commit the manifest on the metadata branch
+        run: |
+          cp "${MANIFEST_PATH}" "${RUNNER_TEMP}/manifest.json"
+          git reset --hard
+          git checkout -B "${METADATA_BRANCH}" "origin/${METADATA_BRANCH}"
+          cp "${RUNNER_TEMP}/manifest.json" "${MANIFEST_PATH}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "${MANIFEST_PATH}"
+          if git diff --cached --quiet; then
+            echo "Manifest unchanged; nothing to commit."
+          else
+            git commit -m "ci: update manifest for ${TAG}"
+            git push origin "${METADATA_BRANCH}"
+          fi

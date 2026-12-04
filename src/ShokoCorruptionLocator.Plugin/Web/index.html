@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shoko Corruption Locator</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --border: #dde1e6; --text: #1d232b; --muted: #5c6673;
+    --accent: #2f6fde; --accent-text: #ffffff; --danger: #c43c3c; --ok: #24814b; --warn: #a86200; --code: #f0f2f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15181d; --panel: #1d2128; --border: #2e343d; --text: #e3e7ec; --muted: #9aa4b1;
+      --accent: #5b8ff0; --accent-text: #0d1014; --danger: #ef7171; --ok: #5bc584; --warn: #f0b252; --code: #13161b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 16px; }
+  header { display: flex; gap: 14px; align-items: center; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  section h2 { margin: 0 0 4px; font-size: 16px; }
+  section > p.lead { margin: 0 0 12px; color: var(--muted); }
+  label.row, .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+  .row + .row, #relocation > .row:first-child { border-top: 1px solid var(--border); }
+  .row > span:first-child { min-width: 0; }
+  .hint { display: block; color: var(--muted); font-size: 12px; }
+  input[type=text], input[type=search], input[type=number], select {
+    font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+  }
+  input[type=text].path { width: 380px; max-width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  input[type=number] { width: 80px; }
+  select { min-width: 220px; }
+  input[type=checkbox], input[type=radio] { width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
+  button { font: inherit; border-radius: 6px; padding: 7px 14px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button.danger { color: var(--danger); border-color: var(--danger); }
+  button:disabled { opacity: .55; cursor: default; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .folders { display: grid; gap: 2px; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-bottom: 4px; }
+  .folders label { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; }
+  .folders .path { display: block; color: var(--muted); font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  .folders .kind { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .segmented label { position: relative; display: flex; align-items: center; padding: 6px 14px; cursor: pointer; }
+  .segmented label + label { border-left: 1px solid var(--border); }
+  .segmented input { position: absolute; opacity: 0; pointer-events: none; }
+  .segmented label:has(input:checked) { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .dim { opacity: .5; pointer-events: none; }
+  .actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .status { min-height: 1.4em; color: var(--muted); }
+  .status.error { color: var(--danger); }
+  .status.ok { color: var(--ok); }
+  ul.warnings { margin: 10px 0 0; padding-left: 18px; color: var(--warn); }
+  ul.warnings:empty { display: none; }
+  ul.warnings li.error { color: var(--danger); }
+  .bar { height: 10px; border-radius: 5px; background: var(--code); border: 1px solid var(--border); overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 6px 0; }
+  .stats div { display: flex; flex-direction: column; }
+  .stats b { font-size: 20px; }
+  .stats b.bad { color: var(--danger); }
+  .stats span { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; padding: 5px 6px; border-bottom: 1px solid var(--border); }
+  td { padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td.mono { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  td.bad { color: var(--danger); }
+  td .hint { font-size: 11px; }
+  code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+  #auth { display: none; }
+  .search { display: flex; gap: 8px; }
+  .search input { flex: 1; }
+  @media (max-width: 560px) { .row { flex-wrap: wrap; } select, input[type=text].path { width: 100%; min-width: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg width="44" height="44" viewBox="0 0 512 512" aria-hidden="true">
+      <rect width="512" height="512" rx="112" fill="#14213D"/>
+      <rect x="56" y="96" width="340" height="278" rx="26" fill="#E8EEF7"/>
+      <rect x="76" y="132" width="300" height="206" rx="10" fill="#2B4C7E"/>
+      <rect x="76" y="214" width="190" height="16" fill="#FF3D7F"/><rect x="150" y="234" width="226" height="12" fill="#22D3EE"/>
+      <line x1="384" y1="372" x2="446" y2="434" stroke="#FF9F1C" stroke-width="34" stroke-linecap="round"/>
+      <circle cx="318" cy="306" r="100" fill="#0F1A30"/>
+      <rect x="262" y="262" width="56" height="44" fill="#FF3D7F"/><rect x="318" y="262" width="44" height="44" fill="#22D3EE"/><rect x="290" y="306" width="56" height="44" fill="#FFC94A"/>
+      <circle cx="318" cy="306" r="88" fill="none" stroke="#FFB020" stroke-width="24"/>
+    </svg>
+    <div>
+      <h1>Shoko Corruption Locator</h1>
+      <p>Finds the video files MediaInfo cannot read: the ones Shoko logs as <em>failed to read MediaInfo</em>.</p>
+    </div>
+  </header>
+
+  <section id="auth">
+    <h2>Sign in</h2>
+    <p class="lead">Open this page from Shoko's Settings → Plugins, or paste an admin API key. The key stays in this tab only.</p>
+    <div class="search"><input id="apikey" type="text" placeholder="API key" autocomplete="off"><button class="primary" id="use-key">Use key</button></div>
+  </section>
+
+  <div class="grid">
+    <section>
+      <h2>1. What to scan</h2>
+      <p class="lead">Tick the managed folders to scan. None ticked: all of them.</p>
+      <div class="folders" id="folders"><span class="hint">Loading…</span></div>
+      <label class="row"><span>Path contains<span class="hint">Only files whose path inside the folder contains this text. Empty: every file.</span></span>
+        <input type="search" id="pathFilter" placeholder="e.g. Lupin III"></label>
+      <label class="row"><span>Check<span class="hint" id="mode-hint"></span></span>
+        <select id="mode">
+          <option value="Live">Live: read MediaInfo now</option>
+          <option value="Stored">Quick: Shoko's stored MediaInfo</option>
+        </select></label>
+      <label class="row"><span>Strict<span class="hint">Also report files that read but have no video stream or a zero duration.</span></span>
+        <input type="checkbox" id="strict"></label>
+      <label class="row"><span>Report missing files<span class="hint">Also list files Shoko knows that are no longer on disk.</span></span>
+        <input type="checkbox" id="includeMissing"></label>
+      <label class="row"><span>Files at once<span class="hint">Keep it low for network shares.</span></span>
+        <input type="number" id="parallelism" min="1" max="8" step="1"></label>
+    </section>
+
+    <section>
+      <h2>2. Files that fail</h2>
+      <p class="lead">Copy or move them to a folder, or leave them where they are. This is independent of the report.</p>
+      <div class="row"><span>Action</span>
+        <div class="segmented" role="radiogroup" aria-label="Action">
+          <label><input type="radio" name="operation" value="None">Leave</label>
+          <label><input type="radio" name="operation" value="Copy">Copy</label>
+          <label><input type="radio" name="operation" value="Move">Move</label>
+        </div></div>
+      <div id="relocation">
+        <label class="row"><span>Destination folder<span class="hint">Absolute path on the Shoko server; created if needed. Pick a managed folder or type any path.</span></span>
+          <input type="text" class="path" id="destination" list="folder-paths" placeholder="/share/Public/Anime/_Corrupt" autocomplete="off"></label>
+        <label class="row"><span>Keep folder structure<span class="hint">destination/<i>Folder name</i>/<i>Show</i>/file.mkv instead of every file in one folder.</span></span>
+          <input type="checkbox" id="keepFolderStructure"></label>
+        <label class="row"><span>Include companion files<span class="hint">Subtitles, NFOs and other files that share the video's name.</span></span>
+          <input type="checkbox" id="includeCompanions"></label>
+        <label class="row"><span>If the file exists</span>
+          <select id="conflict">
+            <option value="Skip">Skip</option>
+            <option value="Rename">Keep both (rename)</option>
+            <option value="Overwrite">Overwrite</option>
+          </select></label>
+        <label class="row" id="notify-row"><span>Tell Shoko about moved files<span class="hint">So Shoko forgets the old location right away.</span></span>
+          <input type="checkbox" id="notifyShoko"></label>
+      </div>
+      <datalist id="folder-paths"></datalist>
+    </section>
+  </div>
+
+  <section>
+    <h2>3. Report</h2>
+    <p class="lead">A list of the files that failed and what was done with them. Independent of copying or moving; the last results below can also be downloaded after any scan.</p>
+    <label class="row"><span>Report file</span>
+      <select id="report">
+        <option value="None">No report file</option>
+        <option value="Markdown">Markdown (.md)</option>
+        <option value="Csv">CSV (.csv)</option>
+        <option value="Text">Text (.txt), one path per line</option>
+      </select></label>
+    <label class="row" id="report-folder-row"><span>Report folder<span class="hint">Absolute path on the Shoko server. Empty: the destination folder.</span></span>
+      <input type="text" class="path" id="reportFolder" list="folder-paths" placeholder="Same as destination" autocomplete="off"></label>
+    <ul class="warnings" id="warnings"></ul>
+    <div class="actions">
+      <button class="primary" id="run" disabled>Run scan</button>
+      <button id="save" disabled>Save as defaults</button>
+      <span class="status" id="form-status"></span>
+    </div>
+    <p class="hint">Saved defaults are what this page opens with, and what the scheduled action <em>Shoko Corruption Locator: Scan With Saved Settings</em> runs.</p>
+  </section>
+
+  <section id="progress-section" hidden>
+    <h2>Scan running</h2>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="stats" id="progress-stats"></div>
+    <div class="actions"><button class="danger" id="cancel">Cancel scan</button><span class="status" id="cancel-status"></span></div>
+  </section>
+
+  <section>
+    <h2>Last results</h2>
+    <div id="summary"><p class="hint">No scan has finished yet.</p></div>
+    <div class="actions" id="downloads" hidden>
+      <span>Download:</span>
+      <button data-format="md">Markdown</button><button data-format="csv">CSV</button><button data-format="txt">Text</button>
+      <span class="status" id="download-status"></span>
+    </div>
+    <div id="results"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const API = "/api/plugin/shoko-corruption-locator";
+const $ = id => document.getElementById(id);
+
+// The Web UI keeps the signed-in user's key in session storage (and in local storage with "remember me").
+// This page is served on the same origin and embedded by the Web UI, so it can read either.
+function findApiKey() {
+  try { const s = JSON.parse(sessionStorage.getItem("state") || "{}"); if (s.apiSession && s.apiSession.apikey) return s.apiSession.apikey; } catch (_) {}
+  try { const l = JSON.parse(localStorage.getItem("apiSession") || "{}"); if (l.apikey) return l.apikey; } catch (_) {}
+  return "";
+}
+let apiKey = findApiKey();
+
+async function call(method, path, body) {
+  const response = await fetch(API + path, {
+    method,
+    headers: Object.assign({ apikey: apiKey }, body === undefined ? {} : { "Content-Type": "application/json" }),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401 || response.status === 403) {
+    $("auth").style.display = "block";
+    throw new Error(response.status === 403 ? "This needs an administrator's API key." : "Not signed in.");
+  }
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!response.ok) {
+    const errors = data && data.errors ? Object.values(data.errors).flat().join(" ") : "";
+    throw new Error(errors || ("Request failed (" + response.status + ")."));
+  }
+  return data;
+}
+
+function setStatus(element, message, kind) {
+  element.textContent = message || "";
+  element.className = "status" + (kind ? " " + kind : "");
+}
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props || {});
+  for (const child of children) if (child !== null && child !== undefined) node.append(child);
+  return node;
+}
+
+const reasons = {
+  MediaInfoUnreadable: "MediaInfo could not read the file",
+  NoStoredMediaInfo: "Shoko has no MediaInfo for the file",
+  NoVideoStream: "No video stream",
+  ZeroDuration: "Duration is zero",
+  FileMissing: "Missing from disk",
+  ReadError: "Error while reading",
+};
+const outcomes = {
+  None: "Left in place", Copied: "Copied", Moved: "Moved", SkippedExists: "Skipped (exists)", NotAttempted: "Not attempted", Failed: "Failed",
+};
+
+function size(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return unit === 0 ? bytes + " B" : value.toFixed(value >= 100 ? 0 : 1) + " " + units[unit];
+}
+
+function when(iso) { return iso ? new Date(iso).toLocaleString() : ""; }
+
+// ---- Form -------------------------------------------------------------------
+
+let managedFolders = [];
+
+function readForm() {
+  return {
+    folderIds: [...document.querySelectorAll("#folders input:checked")].map(box => Number(box.value)),
+    pathFilter: $("pathFilter").value.trim(),
+    mode: $("mode").value,
+    strict: $("strict").checked,
+    includeMissing: $("includeMissing").checked,
+    parallelism: Number($("parallelism").value) || 2,
+    operation: document.querySelector("input[name=operation]:checked").value,
+    destination: $("destination").value.trim(),
+    keepFolderStructure: $("keepFolderStructure").checked,
+    includeCompanions: $("includeCompanions").checked,
+    conflict: $("conflict").value,
+    notifyShoko: $("notifyShoko").checked,
+    report: $("report").value,
+    reportFolder: $("reportFolder").value.trim(),
+  };
+}
+
+function fillForm(settings) {
+  const folders = $("folders");
+  folders.replaceChildren();
+  if (!managedFolders.length) folders.append(el("span", { className: "hint", textContent: "Shoko has no managed folders." }));
+  for (const folder of managedFolders) {
+    const box = el("input", { type: "checkbox", value: String(folder.id), checked: settings.folderIds.includes(folder.id) });
+    const kind = folder.dropFolderType && folder.dropFolderType !== "Excluded" ? folder.dropFolderType.toLowerCase().replace("both", "source & destination") : "";
+    folders.append(el("label", {}, box, el("span", {},
+      el("b", { textContent: folder.name }), kind ? el("span", { className: "kind", textContent: kind }) : null,
+      el("span", { className: "path", textContent: folder.path }))));
+  }
+  $("folder-paths").replaceChildren(...managedFolders.map(folder => el("option", { value: folder.path, label: folder.name })));
+
+  $("pathFilter").value = settings.pathFilter || "";
+  $("mode").value = settings.mode;
+  $("strict").checked = settings.strict;
+  $("includeMissing").checked = settings.includeMissing;
+  $("parallelism").value = settings.parallelism;
+  document.querySelector(`input[name=operation][value=${settings.operation}]`).checked = true;
+  $("destination").value = settings.destination || "";
+  $("keepFolderStructure").checked = settings.keepFolderStructure;
+  $("includeCompanions").checked = settings.includeCompanions;
+  $("conflict").value = settings.conflict;
+  $("notifyShoko").checked = settings.notifyShoko;
+  $("report").value = settings.report;
+  $("reportFolder").value = settings.reportFolder || "";
+  refreshForm();
+}
+
+function refreshForm() {
+  const settings = readForm();
+  $("relocation").classList.toggle("dim", settings.operation === "None");
+  $("notify-row").classList.toggle("dim", settings.operation !== "Move");
+  $("report-folder-row").classList.toggle("dim", settings.report === "None");
+  $("mode-hint").textContent = settings.mode === "Live"
+    ? "Opens every file and reads it again, as Shoko's import does. Exact, but slow on big libraries."
+    : "Lists files Shoko saved no MediaInfo for. Fast and opens nothing, but only as current as Shoko's last read.";
+  const scope = settings.folderIds.length ? settings.folderIds.length + " folder" + (settings.folderIds.length === 1 ? "" : "s") : "all folders";
+  const verb = { None: "", Copy: ", copy failures", Move: ", move failures" }[settings.operation];
+  const report = settings.report === "None" ? "" : ", " + { Markdown: "Markdown", Csv: "CSV", Text: "text" }[settings.report] + " report";
+  $("run").textContent = "Run scan (" + scope + verb + report + ")";
+  scheduleCheck();
+}
+
+let checkTimer = 0;
+function scheduleCheck() {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    try {
+      const answer = await call("POST", "/check", readForm());
+      const list = $("warnings");
+      list.replaceChildren(...Object.values(answer.errors || {}).flat().map(text => el("li", { className: "error", textContent: text })));
+      for (const text of answer.warnings || []) list.append(el("li", { textContent: text }));
+    } catch (_) { /* shown when the scan is started */ }
+  }, 400);
+}
+
+for (const type of ["input", "change"])
+  document.querySelector(".grid").parentElement.addEventListener(type, event => {
+    if (event.target.closest("#auth, #downloads")) return;
+    if (event.target.matches("input, select")) refreshForm();
+  });
+
+async function loadSettings() {
+  try {
+    const data = await call("GET", "/settings");
+    managedFolders = data.managedFolders;
+    fillForm(data.settings);
+    $("run").disabled = false;
+    $("save").disabled = false;
+    if (data.mediaInfoVersion) setStatus($("form-status"), "MediaInfo " + data.mediaInfoVersion);
+  } catch (error) {
+    setStatus($("form-status"), error.message, "error");
+  }
+}
+
+$("save").addEventListener("click", async () => {
+  setStatus($("form-status"), "Saving…");
+  try {
+    const answer = await call("PUT", "/settings", readForm());
+    setStatus($("form-status"), answer.changed ? "Saved as defaults." : "Nothing changed.", "ok");
+  } catch (error) {
+    setStatus($("form-status"), error.message, "error");
+  }
+});
+
+$("run").addEventListener("click", async () => {
+  const settings = readForm();
+  if (settings.operation === "Move" && !confirm("Move every file that fails the check to\n" + settings.destination + "?\n\nShoko will no longer find them in their current folders.")) return;
+  setStatus($("form-status"), "Starting…");
+  try {
+    await call("POST", "/scan", settings);
+    setStatus($("form-status"), "Scan started.", "ok");
+    loadStatus();
+  } catch (error) {
+    setStatus($("form-status"), error.message, "error");
+  }
+});
+
+$("cancel").addEventListener("click", async () => {
+  try {
+    await call("DELETE", "/scan");
+    setStatus($("cancel-status"), "Stopping after the files being read now…");
+  } catch (error) {
+    setStatus($("cancel-status"), error.message, "error");
+  }
+});
+
+// ---- Progress and results ----------------------------------------------------
+
+let lastFinished;
+let pollTimer = 0;
+
+async function loadStatus() {
+  clearTimeout(pollTimer);
+  let running = false;
+  try {
+    const status = await call("GET", "/status");
+    running = !!status.running;
+    $("progress-section").hidden = !running;
+    $("run").disabled = running || !managedFolders.length;
+    if (running) {
+      const r = status.running;
+      $("bar").style.width = r.percent + "%";
+      const moving = r.settings.operation === "Move";
+      const phase = { Testing: "Testing files", Relocating: moving ? "Moving files" : "Copying files", WritingReport: "Writing report", Done: "Finishing" }[r.phase];
+      $("progress-stats").replaceChildren(...[
+        stat(phase, "Step"),
+        stat(r.tested + " / " + r.total, "Files tested"),
+        stat(String(r.failed), "Failed so far", r.failed > 0),
+        r.relocateTotal ? stat(r.relocated + " / " + r.relocateTotal, moving ? "Moved" : "Copied") : null,
+        stat(r.startedBy === "schedule" ? "Schedule" : "This page", "Started by")].filter(Boolean));
+    } else {
+      setStatus($("cancel-status"), "");
+    }
+    const finished = status.last ? status.last.finishedAt : null;
+    if (finished !== lastFinished) {
+      lastFinished = finished;
+      if (finished) await loadResults();
+    }
+  } catch (error) {
+    setStatus($("form-status"), error.message, "error");
+  }
+  pollTimer = setTimeout(loadStatus, running ? 1500 : 10000);
+}
+
+function stat(value, label, bad) {
+  return el("div", {}, el("b", { textContent: value, className: bad ? "bad" : "" }), el("span", { textContent: label }));
+}
+
+async function loadResults() {
+  const report = await call("GET", "/results");
+  const s = report.settings;
+  const summary = $("summary");
+  summary.replaceChildren(
+    el("div", { className: "stats" },
+      stat(String(report.failed.length), "Failed", report.failed.length > 0),
+      stat(report.tested + (report.tested !== report.total ? " / " + report.total : ""), "Tested"),
+      stat(s.folders.length ? s.folders.join(", ") : "All folders", "Scanned"),
+      stat((s.mode === "Live" ? "Live" : "Quick") + (s.strict ? ", strict" : ""), "Check"),
+      stat(when(report.finishedAt), "Finished")));
+  if (report.cancelled) summary.append(el("p", { className: "status error", textContent: "The scan was cancelled; the list is partial." }));
+  if (report.reportPath) summary.append(el("p", {}, "Report written to ", el("code", { textContent: report.reportPath })));
+  if (report.reportError) summary.append(el("p", { className: "status error", textContent: "The report could not be written: " + report.reportError }));
+  $("downloads").hidden = false;
+
+  const results = $("results");
+  results.replaceChildren();
+  if (!report.failed.length) { results.append(el("p", { className: "status ok", textContent: "Every tested file passed." })); return; }
+  const showAction = s.operation !== "None";
+  const head = el("tr", {}, el("th", { textContent: "File" }), el("th", { textContent: "Folder" }), el("th", { textContent: "Size" }), el("th", { textContent: "Problem" }));
+  if (showAction) head.append(el("th", { textContent: s.operation === "Move" ? "Moved to" : "Copied to" }));
+  const body = el("tbody");
+  for (const file of report.failed) {
+    const row = el("tr", {},
+      el("td", { className: "mono" }, file.item.relativePath.split(/[\\/]/).pop(), el("span", { className: "hint", textContent: file.item.fullPath })),
+      el("td", { textContent: file.item.folderName }),
+      el("td", { textContent: size(file.item.size), style: "white-space: nowrap" }),
+      el("td", { className: "bad" }, reasons[file.reason] || file.reason, file.detail ? el("span", { className: "hint", textContent: file.detail }) : null));
+    if (showAction) {
+      const count = file.companions ? file.companions.length : 0;
+      const companions = count ? " (+" + count + " companion" + (count === 1 ? "" : "s") + ")" : "";
+      row.append(el("td", { className: "mono" }, (outcomes[file.outcome] || file.outcome) + companions,
+        file.newPath ? el("span", { className: "hint", textContent: file.newPath }) : null,
+        file.outcomeDetail ? el("span", { className: "hint", textContent: file.outcomeDetail }) : null));
+    }
+    body.append(row);
+  }
+  results.append(el("table", {}, el("thead", {}, head), body));
+}
+
+$("downloads").addEventListener("click", async event => {
+  const format = event.target.dataset && event.target.dataset.format;
+  if (!format) return;
+  setStatus($("download-status"), "");
+  try {
+    const response = await fetch(API + "/results/download/" + format, { headers: { apikey: apiKey } });
+    if (!response.ok) throw new Error("Download failed (" + response.status + ").");
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const link = el("a", { href: URL.createObjectURL(await response.blob()), download: match ? match[1] : "corruption-report." + format });
+    document.body.append(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+  } catch (error) {
+    setStatus($("download-status"), error.message, "error");
+  }
+});
+
+function start() {
+  loadSettings();
+  loadStatus();
+}
+
+$("use-key").addEventListener("click", () => {
+  apiKey = $("apikey").value.trim();
+  $("auth").style.display = "none";
+  start();
+});
+
+if (!apiKey) $("auth").style.display = "block";
+else start();
+</script>
+</body>
+</html>

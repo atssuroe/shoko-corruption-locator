@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">Shoko Corruption Locator</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14213D"/>
+      <stop offset="1" stop-color="#0B1222"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B4C7E"/>
+      <stop offset="1" stop-color="#1B3358"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFC94A"/>
+      <stop offset="1" stop-color="#FF9F1C"/>
+    </linearGradient>
+    <clipPath id="frameClip"><rect x="76" y="132" width="300" height="206" rx="10"/></clipPath>
+    <clipPath id="lensClip"><circle cx="318" cy="306" r="88"/></clipPath>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Film strip -->
+  <rect x="56" y="96" width="340" height="278" rx="26" fill="#E8EEF7"/>
+  <g fill="#14213D">
+    <rect x="80" y="108" width="26" height="14" rx="4"/>
+    <rect x="126" y="108" width="26" height="14" rx="4"/>
+    <rect x="172" y="108" width="26" height="14" rx="4"/>
+    <rect x="218" y="108" width="26" height="14" rx="4"/>
+    <rect x="264" y="108" width="26" height="14" rx="4"/>
+    <rect x="310" y="108" width="26" height="14" rx="4"/>
+    <rect x="356" y="108" width="20" height="14" rx="4"/>
+    <rect x="80" y="348" width="26" height="14" rx="4"/>
+    <rect x="126" y="348" width="26" height="14" rx="4"/>
+    <rect x="172" y="348" width="26" height="14" rx="4"/>
+    <rect x="218" y="348" width="26" height="14" rx="4"/>
+    <rect x="264" y="348" width="26" height="14" rx="4"/>
+    <rect x="310" y="348" width="26" height="14" rx="4"/>
+    <rect x="356" y="348" width="20" height="14" rx="4"/>
+  </g>
+
+  <!-- The frame, with glitch bars where the data is broken -->
+  <g clip-path="url(#frameClip)">
+    <rect x="76" y="132" width="300" height="206" fill="url(#screen)"/>
+    <path d="M76 300 L150 230 L196 272 L262 196 L376 300 V338 H76 Z" fill="#3E6BA8"/>
+    <circle cx="140" cy="186" r="22" fill="#9CC4FF"/>
+    <rect x="76" y="214" width="190" height="16" fill="#FF3D7F"/>
+    <rect x="150" y="234" width="226" height="12" fill="#22D3EE"/>
+    <rect x="96" y="252" width="150" height="10" fill="#FF3D7F" opacity="0.85"/>
+    <rect x="200" y="166" width="120" height="8" fill="#22D3EE" opacity="0.85"/>
+    <rect x="236" y="282" width="140" height="14" fill="#FFC94A" opacity="0.9"/>
+  </g>
+
+  <!-- Magnifier: the locator -->
+  <line x1="384" y1="372" x2="452" y2="440" stroke="#0B1222" stroke-width="54" stroke-linecap="round"/>
+  <line x1="384" y1="372" x2="446" y2="434" stroke="url(#ring)" stroke-width="34" stroke-linecap="round"/>
+  <circle cx="318" cy="306" r="112" fill="#0B1222"/>
+  <circle cx="318" cy="306" r="88" fill="#0F1A30"/>
+  <g clip-path="url(#lensClip)">
+    <!-- Magnified broken pixels -->
+    <rect x="248" y="250" width="44" height="44" fill="#FF3D7F"/>
+    <rect x="292" y="250" width="44" height="44" fill="#22D3EE"/>
+    <rect x="336" y="294" width="44" height="44" fill="#FF3D7F"/>
+    <rect x="292" y="294" width="44" height="44" fill="#FFC94A"/>
+    <rect x="248" y="338" width="44" height="44" fill="#22D3EE"/>
+    <rect x="336" y="206" width="44" height="44" fill="#2B4C7E"/>
+    <rect x="204" y="294" width="44" height="44" fill="#2B4C7E"/>
+    <rect x="336" y="338" width="44" height="44" fill="#2B4C7E"/>
+  </g>
+  <circle cx="318" cy="306" r="88" fill="none" stroke="url(#ring)" stroke-width="24"/>
+  <!-- Crosshair ticks -->
+  <g stroke="#FFC94A" stroke-width="10" stroke-linecap="round">
+    <line x1="318" y1="194" x2="318" y2="214"/>
+    <line x1="318" y1="398" x2="318" y2="418"/>
+    <line x1="206" y1="306" x2="226" y2="306"/>
+    <line x1="410" y1="306" x2="430" y2="306"/>
+  </g>
+</svg>

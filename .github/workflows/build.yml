@@ -1,0 +1,18 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build ShokoCorruptionLocator.slnx -c Release
+      - name: Test
+        run: dotnet test ShokoCorruptionLocator.slnx -c Release --no-build

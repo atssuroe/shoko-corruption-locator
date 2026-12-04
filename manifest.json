@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ShokoAnime/ShokoServer/refs/heads/master/Shoko.BuildTools/manifest.schema.json",
+  "id": "347ad613-e8fa-4078-87b3-ac76225a6c9c",
+  "type": "package",
+  "name": "Shoko Corruption Locator",
+  "overview": "Stub manifest for local builds. The published manifest, with every release, lives on the `metadata` branch; the release workflow pulls it over this file before building.",
+  "authors": "atssuroe",
+  "repository_url": "https://github.com/atssuroe/shoko-corruption-locator",
+  "namespace": "shoko-corruption-locator",
+  "tags": ["mediainfo", "corruption", "health-check", "maintenance", "report", "filesystem"],
+  "releases": []
+}

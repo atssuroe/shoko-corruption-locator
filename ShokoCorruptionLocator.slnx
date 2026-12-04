@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ShokoCorruptionLocator.Core/ShokoCorruptionLocator.Core.csproj" />
+    <Project Path="src/ShokoCorruptionLocator.Plugin/ShokoCorruptionLocator.Plugin.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ShokoCorruptionLocator.Core.Tests/ShokoCorruptionLocator.Core.Tests.csproj" />
+    <Project Path="tests/ShokoCorruptionLocator.Plugin.Tests/ShokoCorruptionLocator.Plugin.Tests.csproj" />
+  </Folder>
+</Solution>

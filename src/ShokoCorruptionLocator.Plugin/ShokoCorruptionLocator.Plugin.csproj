@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Shoko-facing half: plugin identity, settings, the scan service and the plugin's page. The scan engine, file
+       copy/move and report writers are in ShokoCorruptionLocator.Core. -->
+  <PropertyGroup>
+    <RootNamespace>ShokoCorruptionLocator.Plugin</RootNamespace>
+    <AssemblyName>ShokoCorruptionLocator</AssemblyName>
+    <OutputType>Library</OutputType>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <PropertyGroup Label="Plugin">
+    <!-- Never change PluginID: Shoko keys the plugin's settings, data folder and enabled state on it. -->
+    <PluginID>347ad613-e8fa-4078-87b3-ac76225a6c9c</PluginID>
+    <PluginName>Shoko Corruption Locator</PluginName>
+    <PluginOverview>Finds the video files in your library that MediaInfo cannot read (the "failed to read MediaInfo" lines in Shoko's log), in one managed folder or all of them. Optionally copies or moves them to a folder you choose, and writes a Markdown, CSV or text report of what it found and did.</PluginOverview>
+    <PluginNamespace>shoko-corruption-locator</PluginNamespace>
+    <PluginTags>mediainfo,corruption,health-check,maintenance,report,filesystem</PluginTags>
+    <PluginGenerateClass>true</PluginGenerateClass>
+    <PluginClassName>CorruptionLocatorPlugin</PluginClassName>
+    <!-- Shown by Shoko beside the plugin's name (square, readable at 24 px) and where there is room for a wide image. Sources: assets/*.svg. -->
+    <PluginIcon>..\..\assets\icon.png</PluginIcon>
+    <PluginThumbnail>..\..\assets\thumbnail.jpg</PluginThumbnail>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Shoko.Abstractions" Version="6.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Shoko.BuildTools.Targets" Version="0.8.1" PrivateAssets="All" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\ShokoCorruptionLocator.Core\ShokoCorruptionLocator.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShokoCorruptionLocator.Plugin.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Web\index.html" LogicalName="ShokoCorruptionLocator.Plugin.Web.index.html" />
+  </ItemGroup>
+</Project>
