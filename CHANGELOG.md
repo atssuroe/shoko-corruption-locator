@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Both terminal scripts skip hidden files and folders, which includes macOS's `._name.mkv` AppleDouble files (Mac
+  metadata, not video: they always failed the check and were moved), and NAS system folders such as `@eaDir` and
+  `#recycle`. `--include-hidden` tests them too.
 - `tools/corruption_locator.py`: the same MediaInfo check from a terminal, without Shoko, writing a Markdown report.
 - `tools/corruption_locator2.py`: the same, plus `moveto DEST` / `copyto DEST` to move or copy the files that fail,
   with a confirmation question (or `--yes`), `--dry-run`, folder structure or `--flat`, companion files and

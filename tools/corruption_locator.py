@@ -35,23 +35,39 @@ REASONS = {
 }
 
 
-def find_files(roots, extensions, contains):
+# Never media: hidden files and folders (macOS "._name" AppleDouble metadata, .DS_Store, .AppleDouble, .Trashes …)
+# and the system folders NAS boxes and Windows keep next to the media.
+SYSTEM_FOLDERS = {"@eadir", "#recycle", "#snapshot", "@recycle", "@recently-snapshot", ".@__thumb", "$recycle.bin",
+                  "system volume information", "lost+found"}
+
+
+def is_hidden(name):
+    return name.startswith(".") or name.lower() in SYSTEM_FOLDERS
+
+
+def find_files(roots, extensions, contains, include_hidden=False):
     """Every video file under the roots, as (root, path) pairs, in path order."""
     found = []
+    skipped = 0
     for root in roots:
         if os.path.isfile(root):
             found.append((os.path.dirname(root) or ".", root))
             continue
         for folder, subfolders, names in os.walk(root, onerror=lambda error: print(f"warning: {error}", file=sys.stderr)):
+            if not include_hidden:
+                subfolders[:] = [name for name in subfolders if not is_hidden(name)]
             subfolders.sort()
             for name in sorted(names):
                 if os.path.splitext(name)[1][1:].lower() not in extensions:
+                    continue
+                if not include_hidden and is_hidden(name):
+                    skipped += 1
                     continue
                 path = os.path.join(folder, name)
                 if contains and contains.lower() not in os.path.relpath(path, root).lower():
                     continue
                 found.append((root, path))
-    return found
+    return found, skipped
 
 
 def probe(path, mediainfo, timeout, strict):
@@ -194,6 +210,7 @@ def main(argv=None):
     parser.add_argument("-e", "--extensions", default=DEFAULT_EXTENSIONS, help="comma-separated video extensions to test")
     parser.add_argument("-c", "--contains", help="only test files whose path (below the folder given) contains this text, case ignored")
     parser.add_argument("--mediainfo", default=os.environ.get("MEDIAINFO", "mediainfo"), help="the mediainfo program (default: mediainfo on PATH)")
+    parser.add_argument("--include-hidden", action="store_true", help="also test hidden files and folders (names starting with '.', such as macOS '._' files) and NAS system folders such as @eaDir")
     parser.add_argument("--always-write", action="store_true", help="write the report even when no file failed")
     parser.add_argument("-q", "--quiet", action="store_true", help="no progress line and no list of failures on screen")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -217,7 +234,9 @@ def main(argv=None):
 
     extensions = {extension.strip().lower().lstrip(".") for extension in args.extensions.split(",") if extension.strip()}
     started = datetime.datetime.now().astimezone()
-    files = find_files(args.folders, extensions, args.contains)
+    files, hidden = find_files(args.folders, extensions, args.contains, include_hidden=args.include_hidden)
+    if hidden and not args.quiet:
+        print(f"Skipping {hidden} hidden file{'s' if hidden != 1 else ''} (such as macOS '._' metadata files); --include-hidden tests them too.", file=sys.stderr)
     if not args.quiet:
         print(f"Testing {len(files)} files with MediaInfo {version}, {max(args.jobs, 1)} at a time…", file=sys.stderr)
 

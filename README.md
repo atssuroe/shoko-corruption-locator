@@ -111,7 +111,10 @@ python3 tools/corruption_locator.py "/share/Public/Anime/Anime Movies" "/share/P
 | `--always-write` | Write a report even when nothing failed |
 | `-q` | Quiet: no progress line or list on screen |
 
-A file fails when MediaInfo exits with an error, times out, or finds nothing in the file but the file itself. Ctrl-C
+A file fails when MediaInfo exits with an error, times out, or finds nothing in the file but the file itself. Hidden
+files and folders are skipped: macOS's `._name.mkv` files (AppleDouble metadata a Mac writes next to files it copies to
+a NAS or other non-Mac drive; a few KB, no video), `.DS_Store`, `.Trashes` and the like, and NAS system folders such as
+Synology's `@eaDir` and `#recycle`. `--include-hidden` tests them too. Ctrl-C
 stops the scan and still writes a report of what was tested, marked as interrupted. The exit status is 0 when every
 file passed, 1 when some failed and 2 when the scan could not run, so it can be used from cron or another script.
 
