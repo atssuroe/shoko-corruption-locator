@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Shoko Corruption Locator, terminal edition 2: find, then move or copy.
+"""Shoko Corruption Locator: corruption_identification.py. Find unreadable videos, then move or copy them.
 
 Finds the video files that MediaInfo cannot read (what Shoko logs as "failed to read MediaInfo"), optionally moves
 or copies them to another folder, and writes a Markdown report of what it found and did. Needs Python 3.9+ and the
 MediaInfo command-line tool (`mediainfo`); nothing else.
 
-    python3 corruption_locator2.py moveto "/filedestination/newfolder"            # scan the current folder
+    python3 corruption_identification.py moveto "/filedestination/newfolder"            # scan the current folder
     # /a/b/c/file.ext is moved to /filedestination/newfolder/a/b/c/file.ext (--layout relative or --flat for others)
-    python3 corruption_locator2.py "/media/Movies" moveto "/media/_Corrupt"
-    python3 corruption_locator2.py /anime/movies /anime/series copyto /mnt/backup/bad --strict
-    python3 corruption_locator2.py "/media/TV Shows"                                 # report only, like version 1
+    python3 corruption_identification.py "/media/Movies" moveto "/media/_Corrupt"
+    python3 corruption_identification.py /anime/movies /anime/series copyto /mnt/backup/bad --strict
+    python3 corruption_identification.py "/media/TV Shows"                                 # report only
 
 `moveto DEST` / `copyto DEST` may stand anywhere among the arguments (or use --move-to / --copy-to). Without either,
 nothing is moved or copied. Before moving or copying, the script lists the files and asks; pass --yes to skip the
@@ -468,7 +468,7 @@ def main(argv=None):
         return 2
 
     parser = argparse.ArgumentParser(
-        prog=os.path.basename(sys.argv[0]) or "corruption_locator2.py",
+        prog=os.path.basename(sys.argv[0]) or "corruption_identification.py",
         usage="%(prog)s [FOLDER ...] [moveto DEST | copyto DEST] [options]",
         description="Find video files that MediaInfo cannot read, optionally move or copy them, and write a Markdown report.",
         epilog='Examples:\n  %(prog)s moveto "/filedestination/newfolder"\n  %(prog)s "/media/Movies" copyto /mnt/backup/bad --strict\n\n'

@@ -88,49 +88,34 @@ results stay on the plugin's page (also after a restart) and can be downloaded t
 
 Only one scan runs at a time. The page and its API (`/api/plugin/shoko-corruption-locator/…`) are for administrators.
 
-## Without Shoko: the terminal script
+## Without Shoko: the terminal scripts
 
-[`tools/corruption_locator.py`](tools/corruption_locator.py) runs the same check from a terminal on any machine with
-Python 3.9+ and MediaInfo's command-line tool (`apt install mediainfo`, `brew install media-info`, or
-[mediaarea.net](https://mediaarea.net/en/MediaInfo/Download)), and writes the same kind of Markdown report. It only
-reads files; it never copies or moves them.
-
-```bash
-python3 tools/corruption_locator.py "/media/Movies" "/media/TV Shows" -o ~/reports/
-```
-
-| Option | Meaning |
-|---|---|
-| `-o PATH` | The report file, or a folder for `corruption-report-<time>.md` (default: the current folder) |
-| `-s`, `--strict` | Also report files that read but have no video stream or a zero duration |
-| `-j N` | Files tested at once (default 2; keep it low on network shares) |
-| `-t SECONDS` | How long to wait for MediaInfo on one file (default 60) |
-| `-c TEXT` | Only files whose path below the folder contains this text |
-| `-e mkv,mp4,…` | The video extensions to test (default: Shoko's list) |
-| `--mediainfo PATH` | A `mediainfo` that is not on the `PATH` |
-| `--always-write` | Write a report even when nothing failed |
-| `-q` | Quiet: no progress line or list on screen |
+Two scripts in [`tools/`](tools) do the same MediaInfo check from a terminal on any machine with Python 3.9+ and
+MediaInfo's command-line tool (`apt install mediainfo`, `brew install media-info`, or
+[mediaarea.net](https://mediaarea.net/en/MediaInfo/Download)): **`corruption_identification.py`** finds the files that
+fail and can move or copy them; **`corruption_protect.py`** protects the files that are still good, so damage found later
+can be repaired.
 
 A file fails when MediaInfo exits with an error, times out, or finds nothing in the file but the file itself. Hidden
 files and folders are skipped: macOS's `._name.mkv` files (AppleDouble metadata a Mac writes next to files it copies to
 a NAS or other non-Mac drive; a few KB, no video), `.DS_Store`, `.Trashes` and the like, and NAS system folders such as
-Synology's `@eaDir` and `#recycle`. `--include-hidden` tests them too. Ctrl-C
-stops the scan and still writes a report of what was tested, marked as interrupted. The exit status is 0 when every
-file passed, 1 when some failed and 2 when the scan could not run, so it can be used from cron or another script.
+Synology's `@eaDir` and `#recycle`. `--include-hidden` tests them too. Ctrl-C stops a
+run cleanly and still writes its report. Both scripts can run unattended (cron, a scheduled task); their exit statuses
+are listed in `--help`.
 
-### Version 2: find, then move or copy
+### corruption_identification.py: find, then move or copy
 
-[`tools/corruption_locator2.py`](tools/corruption_locator2.py) does the same check and can also move or copy the files
-that fail. Put `moveto DEST` or `copyto DEST` anywhere on the command line; the folders to scan default to the current
+[`tools/corruption_identification.py`](tools/corruption_identification.py) writes a Markdown report of the files that fail
+the check and can also move or copy them. Put `moveto DEST` or `copyto DEST` anywhere on the command line; the folders to scan default to the current
 folder:
 
 ```bash
 cd "/media/Movies"
-python3 corruption_locator2.py moveto "/filedestination/newfolder"
+python3 corruption_identification.py moveto "/filedestination/newfolder"
 ```
 
 ```bash
-python3 corruption_locator2.py "/media/Movies" "/media/TV Shows" copyto /mnt/backup/bad --strict
+python3 corruption_identification.py "/media/Movies" "/media/TV Shows" copyto /mnt/backup/bad --strict
 ```
 
 By default each file keeps its whole path under the destination, so `/media/Movies/Show/file.mkv`
@@ -154,24 +139,26 @@ rather than wait for an answer nobody gives.
 | `--cores N` | CPU cores the scan may use: **1 by default**, `0` for no limit. On Linux the script and every `mediainfo` it starts are pinned to that many cores (the last ones, leaving core 0 to the system); on Windows the same when `psutil` is installed; elsewhere (macOS) it tests at most N files at a time instead |
 | `--on-exist skip\|rename\|overwrite` | When DEST already has the file: skip it (default; safe to run again), keep both (`file (1).mkv`), or overwrite |
 
-All the options of the first script (`--strict`, `-j`, `-t`, `-c`, `-e`, `--mediainfo`, `-o`, `-q`, `--always-write`)
-work the same. The report goes into DEST when files were moved or copied (unless `-o` says otherwise), and records the
+Also: `--strict` (also report files with no video stream or a zero duration), `-j N` (files tested at once, default
+2), `-t SECONDS` (MediaInfo timeout, default 60), `-c TEXT` (only paths containing TEXT), `-e mkv,mp4,…` (extensions),
+`--mediainfo PATH`, `-o PATH` (report file or folder), `-q` (quiet), `--always-write` (a report even when nothing
+failed), `--include-hidden`. The report goes into DEST when files were moved or copied (unless `-o` says otherwise), and records the
 original path, what was done and the new location of every file. A destination inside a scanned folder is left out
 of the scan, so files moved there are not tested again. Moves across drives work (copy, then delete); a copy cut
-short by Ctrl-C is removed, and the files not reached yet stay where they are. The exit status is as in version 1,
-plus 3 when some failed file could not be moved or copied.
+short by Ctrl-C is removed, and the files not reached yet stay where they are. The exit status is 0 when every file passed,
+1 when some failed, 2 when the scan could not run and 3 when some failed file could not be moved or copied.
 
-### Version 3: back up headers, and restore damaged ones
+### corruption_protect.py: back up headers and parity, verify, repair, salvage
 
 A video whose header is damaged is unplayable even though almost all of its data is fine.
-[`tools/corruption_locator3.py`](tools/corruption_locator3.py) saves the header data of every video that reads
+[`tools/corruption_protect.py`](tools/corruption_protect.py) saves the header data of every video that reads
 correctly, checks the files against those backups later, and writes a saved header back into a file whose header was
 damaged.
 
 ```bash
-python3 corruption_locator3.py "/media/Movies" "/media/TV Shows" backupto "/backup/headers"
-python3 corruption_locator3.py verifyfrom "/backup/headers"
-python3 corruption_locator3.py restorefrom "/backup/headers"
+python3 corruption_protect.py "/media/Movies" "/media/TV Shows" backupto "/backup/headers"
+python3 corruption_protect.py verifyfrom "/backup/headers"
+python3 corruption_protect.py restorefrom "/backup/headers"
 ```
 
 What is saved for each file: for **MKV/WebM** everything before the first block of video (EBML header, segment info,
@@ -200,7 +187,7 @@ and what MediaInfo saw (format and tracks).
 `DEST/_archives/headers-<time>.<ext>` and protect that archive against damage:
 
 ```bash
-python3 corruption_locator3.py "/media/Movies" backupto "/backup/headers" --archive 7z --par2 10
+python3 corruption_protect.py "/media/Movies" backupto "/backup/headers" --archive 7z --par2 10
 ```
 
 | Option | Meaning |
@@ -218,13 +205,48 @@ archive into DEST puts its backups back where they belong. Header backups compre
 mostly binary; fonts and subtitles compress well). PAR2 is not part of a Synology's DSM: it needs a package from a
 third-party source (Entware, Docker), or can be made on another computer from the archives.
 
-**Limits.** This repairs damage to the parts it saved. A file that was cut short, or whose damage is in the media data,
-cannot be repaired this way (MKV and MP4 players usually skip over damaged data in the middle, but not a damaged
-header). It is not a substitute for a real backup; on a Synology NAS, Btrfs data checksums with regular data scrubbing
-(and, for important files, a second copy) protect the whole file.
+**Parity for whole videos (`--par2-videos PERCENT`).** Header backups cannot help a file that was cut short or damaged
+in the middle. With `--par2-videos 10`, `backupto` also creates [PAR2](https://github.com/Parchive/par2cmdline) parity
+for every video that passes the check, under DEST next to its header backup (`DEST/a/b/c/file.mkv.par2` and one
+recovery volume). It can rebuild the whole file, byte for byte, as long as no more than about 10 % of it is missing or
+damaged, including a cut-off end.
 
-Options shared with the other scripts: `-j`, `--cores` (one core by default), `-t`, `-e`, `-c`, `--include-hidden`,
-`--mediainfo`, `-o`, `-q`.
+```bash
+python3 corruption_protect.py "/media/Movies" backupto "/backup/headers" --par2-videos 10
+```
+
+- **Space:** about PERCENT % of the videos' size (10 % of a 10 TB library is about 1 TB).
+- **Time:** creating parity reads every byte. Plain par2 manages roughly 15–20 MB/s per core, so the first run over a
+  big library takes days on one core (`--cores` raises that; [par2cmdline-turbo](https://github.com/animetosho/par2cmdline-turbo)
+  is much faster and works as a drop-in `par2`). Later runs only do new or changed files: an unchanged library is
+  checked in a moment.
+- **Same rules as the header backups:** only files that pass the check get parity, a file that now fails keeps its
+  earlier parity, and a file that changed and still reads gets new parity.
+- **`verifyfrom`** checks parity for files whose size changed (it can tell whether they can be rebuilt). `--full` reads
+  every file that has parity, which finds damage anywhere, also in the middle, but takes as long as creating it.
+- **`restorefrom`** rebuilds files from parity in place: files whose size changed, files whose header could not be
+  restored, and, with `--full`, files with damage anywhere. The damaged file par2 replaces is deleted once the repair is
+  done (`--keep-damaged` keeps it under DEST).
+
+**Salvaging files that were cut short.** A file that was cut short and has no parity, or lost more than its parity
+covers, cannot be rebuilt. `restorefrom` then makes a **playable copy up to the cut**, in `DEST/_salvaged/<whole
+original path>` (or `--salvage-to DIR`), and never changes the original:
+
+- saved header regions that are still inside the file are written back;
+- an MP4/MOV whose index (`moov`) was at the end has lost it, which makes the whole file unplayable; the index from the
+  header backup is put back after the remaining data, so the part before the cut plays;
+- with ffmpeg installed (`--ffmpeg PATH`; recommended), the copy is remuxed so players see a clean file with the right
+  length. Without it, the copy plays up to the cut but still announces the full length.
+
+The report says how much of the video survived (e.g. `0:41:12 of 0:47:30 (87%) playable`). `--no-salvage` turns this
+off.
+
+**Limits.** Header backups repair damaged headers; parity repairs anything up to its percentage; salvage keeps what is
+left. A real backup is still the only protection against losing a disk, the NAS or a whole folder; on a Synology,
+Btrfs snapshots (Snapshot Replication) also undo truncation and deletion in seconds.
+
+Options shared with corruption_identification.py: `-j`, `--cores` (one core by default; par2 and ffmpeg follow it), `-t`,
+`-e`, `-c`, `--include-hidden`, `--mediainfo`, `-o`, `-q`.
 
 ## Installing
 

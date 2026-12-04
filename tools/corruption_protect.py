@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Shoko Corruption Locator, terminal edition 3: back up video headers, verify them, and restore damaged ones.
+"""Shoko Corruption Locator: corruption_protect.py. Protect videos: back up headers and parity, verify, repair, salvage.
 
 A video whose header is damaged is unplayable even though almost all of its data is fine. This script saves the
 header data of every video that still reads correctly, so a header damaged later (bit rot, a bad write, a partial
 overwrite) can be written back.
 
-    python3 corruption_locator3.py backupto "/backup/headers"                     # back up the current folder
-    python3 corruption_locator3.py "/media/Movies" "/media/TV Shows" backupto "/backup/headers"
-    python3 corruption_locator3.py verifyfrom "/backup/headers"                   # check every backed-up file
-    python3 corruption_locator3.py restorefrom "/backup/headers"                  # repair the damaged ones
-    python3 corruption_locator3.py backupto "/backup/headers" --archive 7z --par2 10  # also a packed copy with parity
+    python3 corruption_protect.py backupto "/backup/headers"                     # back up the current folder
+    python3 corruption_protect.py "/media/Movies" "/media/TV Shows" backupto "/backup/headers"
+    python3 corruption_protect.py verifyfrom "/backup/headers"                   # check every backed-up file
+    python3 corruption_protect.py restorefrom "/backup/headers"                  # repair the damaged ones
+    python3 corruption_protect.py backupto "/backup/headers" --archive 7z --par2 10  # also a packed copy with parity
+    python3 corruption_protect.py backupto "/backup/headers" --par2-videos 10    # also parity for the whole videos
+    python3 corruption_protect.py verifyfrom "/backup/headers" --full            # also read whole files against parity
 
 What is saved per file ("regions"):
   MKV/WebM   everything before the first cluster (EBML header, segment info, tracks, chapters, attachments such
@@ -28,8 +30,16 @@ although the file was not modified since (disk damage leaves the modification ti
 was edited and still reads as before is left alone (--force restores it anyway). The damaged bytes are saved next to the backup first, and the file is
 tested again afterwards: if it still fails, the damaged bytes are put back, leaving the file exactly as it was.
 
-This protects headers, not the media data: a file that was truncated, or whose damage is in the middle, cannot be
-repaired this way. It is no substitute for a real backup.
+Header backups protect headers. For the rest of the file there are two more tools:
+  --par2-videos PERCENT   PAR2 parity for whole videos (kept under DEST next to the header backups): restorefrom rebuilds
+                          a file that was cut short or damaged anywhere, as long as no more than about PERCENT % of it is
+                          lost. Needs par2cmdline. Creating it reads every byte (roughly 15-20 MB/s per core with plain
+                          par2), so the first run over a big library takes long; later runs only do new or changed files.
+  salvage                 a file that was cut short and cannot be rebuilt gets a playable copy up to the cut, in
+                          DEST/_salvaged/<whole path>: saved header regions written back, an MP4 index that was at the end
+                          (and so was lost) put back from the backup, and, with ffmpeg installed, a clean remux.
+                          The original is never changed by a salvage.
+None of this is a substitute for a real backup.
 
 Needs Python 3.9+ and the MediaInfo command-line tool (`mediainfo`); nothing else.
 
@@ -123,35 +133,40 @@ def backup_path(destination, video):
 
 def probe(path, mediainfo, timeout):
     """
-    Runs MediaInfo on one file. Returns (problem, fingerprint): problem is None when it reads; the fingerprint is the
-    container format and the tracks MediaInfo sees, e.g. "Matroska: Video x1, Audio x2, Text x3".
+    Runs MediaInfo on one file. Returns (problem, fingerprint, duration): problem is None when it reads; the
+    fingerprint is the container format and the tracks MediaInfo sees, e.g. "Matroska: Video x1, Audio x2, Text x3";
+    the duration is in seconds, when known.
     """
     try:
         result = subprocess.run([mediainfo, "--Output=JSON", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return f"MediaInfo timed out after {timeout} s", None
+        return f"MediaInfo timed out after {timeout} s", None, None
     except OSError as error:
-        return f"error while reading: {error}", None
+        return f"error while reading: {error}", None, None
     if result.returncode != 0:
-        return "MediaInfo could not read the file", None
+        return "MediaInfo could not read the file", None, None
     try:
         tracks = (json.loads(result.stdout.decode("utf-8", "replace") or "null") or {}).get("media", {}).get("track", [])
     except (ValueError, AttributeError):
-        return "MediaInfo could not read the file", None
+        return "MediaInfo could not read the file", None, None
     general = next((track for track in tracks if track.get("@type") == "General"), None)
     if not general or not any(track.get("@type") != "General" for track in tracks):
-        return "MediaInfo could not read the file", None
+        return "MediaInfo could not read the file", None, None
     counts = {}
     for track in tracks:
         if track.get("@type") not in ("General", None):
             counts[track["@type"]] = counts.get(track["@type"], 0) + 1
-    return None, f"{general.get('Format', '?')}: " + ", ".join(f"{kind} x{count}" for kind, count in sorted(counts.items()))
+    try:
+        duration = float(general.get("Duration")) if general.get("Duration") else None
+    except ValueError:
+        duration = None
+    return None, f"{general.get('Format', '?')}: " + ", ".join(f"{kind} x{count}" for kind, count in sorted(counts.items())), duration
 
 
 def health(path, mediainfo, timeout, info):
     """Why the file looks damaged compared with its backup, or None when it looks as it did."""
-    problem, fingerprint = probe(path, mediainfo, timeout)
+    problem, fingerprint, _ = probe(path, mediainfo, timeout)
     if problem:
         return problem
     if info.get("fingerprint") and fingerprint != info["fingerprint"]:
@@ -418,7 +433,7 @@ def backup_one(video, destination, args, mediainfo):
         if old and not args.recheck and old["size"] == stat.st_size and old["mtime_ns"] == stat.st_mtime_ns:
             return "unchanged", None, 0
 
-    problem, fingerprint = probe(video, mediainfo, args.timeout)
+    problem, fingerprint, duration = probe(video, mediainfo, args.timeout)
     if problem:
         if old:
             return "failed-kept", f"{problem}; the earlier backup from {old['saved']} is kept and may repair it", 0
@@ -430,7 +445,7 @@ def backup_one(video, destination, args, mediainfo):
         return "error", "the file changed while it was read; try again", 0
     info = {
         "version": 1, "path": video, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-        "container": container_name(video), "fingerprint": fingerprint, "saved": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "container": container_name(video), "fingerprint": fingerprint, "duration": duration, "saved": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "cut_short": cut,
         "regions": [{"offset": start, "length": len(chunk), "sha256": hashlib.sha256(chunk).hexdigest()} for (start, _), chunk in zip(regions, chunks)],
     }
@@ -463,7 +478,7 @@ def compare_one(target, roots):
         return video, "missing", "the file is not there any more", info
     size = os.path.getsize(video)
     if size != info["size"]:
-        return video, "size-changed", f"{info['size']} bytes when backed up, {size} now: the data moved, so the header cannot be put back", info
+        return video, "size-changed", f"{info['size']} bytes when backed up, {size} now" + (" (cut short)" if size < info["size"] else ""), info
     differing = []
     for region, chunk in zip(info["regions"], read_regions(video, [(r["offset"], r["length"]) for r in info["regions"]])):
         if hashlib.sha256(chunk).hexdigest() != region["sha256"]:
@@ -516,6 +531,254 @@ def restore_one(video, target, info, args, mediainfo, stamp):
     os.utime(video, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     os.remove(undo)
     return "not-repaired", f"writing the header back did not help ({after}); the file was put back exactly as it was"
+
+
+# ---- Parity for whole videos (PAR2) ---------------------------------------------------------------------------------
+
+PARITY_INFO = ".par2.json"
+
+
+def parity_base(destination, video):
+    """DEST/a/b/c/file.mkv for /a/b/c/file.mkv: its PAR2 index is that plus .par2, its recovery volumes .vol….par2."""
+    return backup_path(destination, video)[: -len(BACKUP_SUFFIX)]
+
+
+def parity_files(base):
+    folder, name = os.path.split(base)
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return []
+    return sorted(os.path.join(folder, entry) for entry in entries
+                  if entry == name + ".par2" or (entry.startswith(name + ".vol") and entry.endswith(".par2")))
+
+
+def has_parity(destination, video):
+    return os.path.exists(parity_base(destination, video) + ".par2")
+
+
+def par2_root(video):
+    """The -B base path for par2: the root of the video's drive, so par2 records the whole path."""
+    drive = os.path.splitdrive(os.path.abspath(video))[0]
+    return drive + os.sep if drive else os.sep
+
+
+def run_par2(action, base, video, cores, extra=()):
+    tool = find_tool("par2")
+    command = [tool, action, "-q", "-q", f"-B{par2_root(video)}"] + ([f"-t{cores}"] if cores > 0 else []) + list(extra) + [base + ".par2"]
+    if action == "create":
+        command.append(os.path.abspath(video))
+    return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+
+
+def parity_one(video, destination, args, header_status):
+    """
+    Creates or refreshes the PAR2 set of one video, when it passed the check. Returns (status, detail, bytes), or None
+    when there is nothing to report (parity already current).
+    """
+    base = parity_base(destination, video)
+    meta_path = base + PARITY_INFO
+    try:
+        stat = os.stat(video)
+        meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else None
+    except (OSError, ValueError):
+        meta = None
+    current = meta and meta.get("size") == stat.st_size and meta.get("mtime_ns") == stat.st_mtime_ns and meta.get("percent") == args.par2_videos \
+        and os.path.exists(base + ".par2")
+    if header_status in ("failed", "failed-kept", "error"):
+        if meta and os.path.exists(base + ".par2"):
+            return "parity-kept", f"fails the check; its parity from {meta.get('created')} is kept and may repair it", 0
+        return None
+    if current:
+        return None
+    if args.dry_run:
+        return "parity-new", f"would create {args.par2_videos}% parity", 0
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    for old in parity_files(base):
+        os.remove(old)
+    started = time.monotonic()
+    result = run_par2("create", base, video, args.cores, [f"-r{args.par2_videos}", "-n1"])
+    if result.returncode != 0:
+        for partial in parity_files(base):
+            os.remove(partial)
+        return "parity-error", "par2 failed: " + result.stdout.decode("utf-8", "replace").strip()[-300:], 0
+    if os.stat(video).st_mtime_ns != stat.st_mtime_ns:
+        for partial in parity_files(base):
+            os.remove(partial)
+        return "parity-error", "the file changed while its parity was made; run again", 0
+    with open(meta_path + ".tmp", "w", encoding="utf-8") as out:
+        json.dump({"path": video, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "percent": args.par2_videos,
+                   "created": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, out)
+    os.replace(meta_path + ".tmp", meta_path)
+    size = sum(os.path.getsize(path) for path in parity_files(base))
+    rate = stat.st_size / max(time.monotonic() - started, 0.001)
+    return ("parity-updated" if meta else "parity-new"), f"{args.par2_videos}% parity, {human_size(size)} ({human_size(rate)}/s)", size
+
+
+def parity_verify(destination, video, cores):
+    """Reads the whole file against its PAR2 set. Returns (status, detail)."""
+    run = run_par2("verify", parity_base(destination, video), video, cores)
+    if run.returncode == 0:
+        return "parity-ok", "matches its parity"
+    if run.returncode == 1:
+        return "parity-repairable", "damaged, and its parity can repair it (restorefrom)"
+    return "parity-damaged", "damaged beyond what its parity can repair"
+
+
+def parity_repair(destination, video, args, mediainfo, stamp):
+    """Repairs a file in place from its PAR2 set. Returns (status, detail)."""
+    base = parity_base(destination, video)
+    meta = {}
+    try:
+        meta = json.load(open(base + PARITY_INFO, encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if args.dry_run:
+        status, detail = parity_verify(destination, video, args.cores)
+        return ("would-repair-parity", "its parity can repair it") if status == "parity-repairable" else (status, detail)
+    run = run_par2("repair", base, video, args.cores)
+    if run.returncode != 0:
+        return "parity-damaged", "its parity could not repair it (too much is damaged or missing)"
+    # par2 keeps the damaged file as <name>.1 next to the repaired one.
+    damaged = os.path.abspath(video) + ".1"
+    note = ""
+    if os.path.exists(damaged):
+        if args.keep_damaged:
+            kept = parity_base(destination, video) + f".damaged-{stamp}"
+            shutil.move(damaged, kept)
+            note = f"; the damaged file is kept as {kept}"
+        else:
+            os.remove(damaged)
+    if meta.get("mtime_ns"):
+        stat = os.stat(video)
+        os.utime(video, ns=(stat.st_atime_ns, meta["mtime_ns"]))
+    problem = health(video, mediainfo, args.timeout, {}) if mediainfo else None
+    return "repaired-parity", "rebuilt from its parity; it matches the file as it was" + (f" (but MediaInfo: {problem})" if problem else "") + note
+
+
+# ---- Salvaging a file that was cut short ------------------------------------------------------------------------------
+
+SALVAGE_FOLDER = "_salvaged"
+
+
+def patch_mp4(path, saved_regions, original_size):
+    """
+    A truncated MP4/MOV whose index (moov) was at the end lost it. Puts the saved moov back at the new end and shrinks
+    the media-data box to what is left, so players find the index and play up to the cut. Returns a note or None.
+    """
+    size = os.path.getsize(path)
+    moov = None
+    # The index may be saved inside a larger region (the last MiB of the file), so look for it inside each region:
+    # a box called "moov" whose first child is the movie header "mvhd", that started beyond the cut.
+    for offset, data in saved_regions:
+        start = data.find(b"moov")
+        while start != -1:
+            box_start = start - 4
+            if box_start >= 0 and offset + box_start >= size:
+                box = struct.unpack(">I", data[box_start:start])[0]
+                if 16 <= box <= len(data) - box_start and data[start + 8:start + 12] == b"mvhd":
+                    moov = data[box_start:box_start + box]
+            start = data.find(b"moov", start + 1)
+    if moov is None:
+        return None
+    with open(path, "r+b") as handle:
+        position = 0
+        while position + 8 <= size:
+            handle.seek(position)
+            box, kind = struct.unpack(">I4s", handle.read(8))
+            header = 8
+            if box == 1:
+                box, header = struct.unpack(">Q", handle.read(8))[0], 16
+            elif box == 0:
+                box = size - position
+            if box < header:
+                return None
+            if kind == b"mdat" and position + box > size:
+                remaining = size - position
+                handle.seek(position)
+                if header == 16:
+                    handle.write(struct.pack(">I4sQ", 1, b"mdat", remaining))
+                elif remaining < 2 ** 32:
+                    handle.write(struct.pack(">I4s", remaining, b"mdat"))
+                else:
+                    return None
+                handle.seek(size)
+                handle.write(moov)
+                return "the saved index (moov) was put back after the remaining data"
+            position += box
+    return None
+
+
+def salvage(video, target, destination, args, mediainfo):
+    """
+    Makes a playable copy of a file that was cut short, up to the cut, without touching the file itself: copies it,
+    writes back the saved header regions that are still inside it, puts back an MP4 index that was at the end, and
+    (with ffmpeg) remuxes the result so players see a clean file. Returns (status, detail).
+    """
+    info, chunks = read_backup_chunks(target)
+    size = os.path.getsize(video)
+    if size >= info["size"]:
+        return "size-changed", f"{info['size']} bytes when backed up, {size} now: it grew, so there is nothing to salvage"
+    output = args.salvage_to or os.path.join(destination, SALVAGE_FOLDER)
+    salvaged = os.path.join(os.path.abspath(output), *[safe_part(part) for part in full_path_parts(video)])
+    if args.dry_run:
+        return "would-salvage", f"a playable copy up to the cut would be made at {salvaged}"
+    os.makedirs(os.path.dirname(salvaged), exist_ok=True)
+    if shutil.disk_usage(os.path.dirname(salvaged)).free < size * 2 + 64 * MIB:
+        return "salvage-failed", f"not enough free space in {os.path.dirname(salvaged)} for a copy of {human_size(size)}"
+    working = salvaged + ".partial"
+    shutil.copyfile(video, working)
+    notes = []
+    regions = [(region["offset"], chunk) for region, chunk in zip(info["regions"], chunks)]
+    fixed = 0
+    with open(working, "r+b") as handle:
+        for offset, data in regions:
+            if offset + len(data) <= size:
+                handle.seek(offset)
+                if handle.read(len(data)) != data:
+                    handle.seek(offset)
+                    handle.write(data)
+                    fixed += 1
+    if fixed:
+        notes.append(f"{fixed} damaged header region{'s' if fixed != 1 else ''} written back")
+    if info.get("container") == "MP4/MOV":
+        note = patch_mp4(working, regions, info["size"])
+        if note:
+            notes.append(note)
+
+    ffmpeg = find_tool(args.ffmpeg) if args.ffmpeg else None
+    remuxed = False
+    if ffmpeg:
+        extension = os.path.splitext(video)[1]
+        tidy = salvaged + ".remux" + extension
+        subprocess.run([ffmpeg, "-v", "error", "-nostdin", "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt",
+                        "-i", working, "-map", "0", "-c", "copy", "-ignore_unknown", tidy],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        if os.path.exists(tidy) and os.path.getsize(tidy) > 0 and probe(tidy, mediainfo, args.timeout)[0] is None:
+            os.replace(tidy, working)
+            notes.append("remuxed with ffmpeg")
+            remuxed = True
+        elif os.path.exists(tidy):
+            os.remove(tidy)
+    os.replace(working, salvaged)
+
+    problem, fingerprint, duration = probe(salvaged, mediainfo, args.timeout)
+    if problem:
+        return "salvage-failed", f"the copy at {salvaged} still does not read ({problem}); " + ("; ".join(notes) or "nothing could be fixed")
+    length = ""
+    if not remuxed:
+        # Without a remux the header still describes the whole file: players stop at the cut.
+        length = f", plays up to the cut (about {size / info['size']:.0%} of the data; install ffmpeg for a clean copy with the right length)"
+    elif duration and info.get("duration"):
+        length = f", {format_time(duration)} of {format_time(info['duration'])} ({min(duration / info['duration'], 1):.0%}) playable"
+    elif duration:
+        length = f", {format_time(duration)} playable"
+    return "salvaged", f"{size} of {info['size']} bytes left; playable copy at {salvaged}{length}" + (f" ({'; '.join(notes)})" if notes else "")
+
+
+def format_time(seconds):
+    seconds = int(round(seconds))
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
 
 
 # ---- Archives with parity -----------------------------------------------------------------------------------------
@@ -667,13 +930,20 @@ def cell(text):
 LABELS = {
     "new": "Backed up", "updated": "Backup updated", "unchanged": "Unchanged", "failed": "Fails the check: not backed up",
     "failed-kept": "Fails the check: earlier backup kept", "error": "Error", "ok": "Header intact",
-    "differs": "Header differs from the backup", "size-changed": "Size changed: cannot be restored", "missing": "File missing",
+    "differs": "Header differs from the backup", "size-changed": "Size changed (cut short or grown)", "missing": "File missing",
     "bad-backup": "Backup unreadable", "repaired": "Repaired", "not-repaired": "Not repaired (file left as it was)",
     "skipped": "Skipped", "would-restore": "Would restore (dry run)",
+    "parity-new": "Parity created", "parity-updated": "Parity updated", "parity-kept": "Fails the check: earlier parity kept",
+    "parity-error": "Parity could not be made", "parity-ok": "Whole file matches its parity",
+    "parity-repairable": "Damaged, repairable from parity", "parity-damaged": "Damaged beyond its parity",
+    "repaired-parity": "Repaired from parity", "would-repair-parity": "Would repair from parity (dry run)",
+    "salvaged": "Cut short: playable copy salvaged", "salvage-failed": "Cut short: could not be salvaged",
+    "would-salvage": "Cut short: would salvage a playable copy (dry run)",
     "archive-ok": "Archive intact", "archive-repairable": "Archive damaged, repairable with PAR2",
     "archive-damaged": "Archive damaged", "archive-unchecked": "Archive not tested",
 }
 PROBLEMS = {"failed", "failed-kept", "error", "differs", "size-changed", "missing", "bad-backup", "not-repaired",
+            "parity-kept", "parity-error", "parity-repairable", "parity-damaged", "salvaged", "salvage-failed",
             "archive-repairable", "archive-damaged"}
 
 
@@ -689,7 +959,7 @@ def write_report(path, title, command, results, started, roots, destination, ext
         count = sum(1 for _, result, _ in results if result == status)
         if count:
             lines.append(f"| {LABELS[status]} | {count} |")
-    shown = [(path, status, detail) for path, status, detail in results if status not in ("unchanged", "ok") or command == "restore"]
+    shown = [(path, status, detail) for path, status, detail in results if status not in ("unchanged", "ok", "parity-ok") or command == "restore"]
     if shown:
         lines += ["", "## Files", "", "| # | File | Path | Result | Detail |", "|---:|---|---|---|---|"]
         for number, (video, status, detail) in enumerate(sorted(shown, key=lambda entry: (entry[1] not in PROBLEMS, entry[0].lower())), 1):
@@ -782,7 +1052,7 @@ def main(argv=None):
             return 2
 
     parser = argparse.ArgumentParser(
-        prog=os.path.basename(sys.argv[0]) or "corruption_locator3.py",
+        prog=os.path.basename(sys.argv[0]) or "corruption_protect.py",
         usage="%(prog)s [FOLDER ...] (backupto | verifyfrom | restorefrom) BACKUP_FOLDER [options]",
         description=__doc__.split("\n\n")[1],
         epilog='Examples:\n  %(prog)s "/media/Movies" backupto "/backup/headers"\n  %(prog)s verifyfrom "/backup/headers"\n'
@@ -798,6 +1068,15 @@ def main(argv=None):
     parser.add_argument("--head", type=int, default=1, metavar="MIB", help="also save the first MIB MiB of every file (default 1)")
     parser.add_argument("--tail", type=int, default=1, metavar="MIB", help="also save the last MIB MiB of every file (default 1)")
     parser.add_argument("--max-size", type=int, default=64, metavar="MIB", help="save at most this much per file (default 64; MKV fonts can be large)")
+    parser.add_argument("--par2-videos", type=int, metavar="PERCENT", help="backupto: also create PAR2 parity for the whole video files, able to rebuild "
+                        "about PERCENT%% of each file (a cut-off end, damage anywhere); kept under DEST like the header backups. Needs par2cmdline; "
+                        "slow the first time (it reads every byte)")
+    parser.add_argument("--full", action="store_true", help="verifyfrom / restorefrom: also read whole files that have parity and check (and repair) them; slow")
+    parser.add_argument("--no-salvage", action="store_true", help="restorefrom: do not make playable copies of files that were cut short and have no usable parity")
+    parser.add_argument("--salvage-to", metavar="DIR", help="restorefrom: where salvaged copies go (default: DEST/_salvaged/<whole original path>)")
+    parser.add_argument("--keep-damaged", action="store_true", help="restorefrom: keep the damaged file a parity repair replaces (DEST/…/<name>.damaged-<time>); "
+                        "by default it is deleted once the repair is done")
+    parser.add_argument("--ffmpeg", default="ffmpeg", help="ffmpeg, used to tidy up salvaged copies when installed (default: ffmpeg on PATH; '' to not use it)")
     parser.add_argument("--archive", choices=sorted(ARCHIVE_EXTENSIONS), help="backupto: also pack the backups written this run into DEST/_archives/headers-<time>.<ext> "
                         "(zip and tar.xz need nothing else; 7z needs 7-Zip; rar needs RARLAB's rar and gets a recovery record)")
     parser.add_argument("--archive-all", action="store_true", help="backupto: pack every backup into the archive, not only the ones written this run")
@@ -828,6 +1107,12 @@ def main(argv=None):
         return 2
     if command != "backup" and not os.path.isdir(destination):
         print(f"error: the backup folder {destination} does not exist.", file=sys.stderr)
+        return 2
+    if (args.par2_videos is not None or args.full) and not find_tool("par2"):
+        print("error: --par2-videos and --full need par2cmdline (apt install par2, brew install par2, or https://github.com/Parchive/par2cmdline).", file=sys.stderr)
+        return 2
+    if args.par2_videos is not None and not 1 <= args.par2_videos <= 100:
+        print("error: --par2-videos takes a percentage from 1 to 100.", file=sys.stderr)
         return 2
     if args.par2 is not None and not args.archive:
         args.archive = "zip"
@@ -864,13 +1149,21 @@ def main(argv=None):
             say(f"Skipping {hidden} hidden file{'s' if hidden != 1 else ''} (such as macOS '._' metadata files).")
         say(f"Backing up the headers of {len(files)} files to {destination}, {jobs} at a time ({cpu})…")
         progress, saved, written = Progress(len(files), not args.quiet, "checked"), 0, []
+        parity_results, parity_saved = [], 0
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-                futures = {pool.submit(backup_one, video, destination, args, mediainfo): video for video in files}
+                def work(video):
+                    outcome = backup_one(video, destination, args, mediainfo)
+                    return outcome, (parity_one(video, destination, args, outcome[0]) if args.par2_videos else None)
+
+                futures = {pool.submit(work, video): video for video in files}
                 for future in concurrent.futures.as_completed(futures):
                     video = futures[future]
-                    result, detail, size = future.result()
+                    (result, detail, size), parity = future.result()
                     saved += size
+                    if parity:
+                        parity_results.append((video,) + parity[:2])
+                        parity_saved += parity[2]
                     if result in ("new", "updated"):
                         written.append(backup_path(destination, video))
                     results.append((video, result, detail))
@@ -886,7 +1179,15 @@ def main(argv=None):
                 say(f"{LABELS[result].upper()}  {video}  ({detail})")
         say(f"{counts['new']} new, {counts['updated']} updated, {counts['unchanged']} unchanged; "
             f"{counts['failed'] + counts['failed-kept']} failed the check, {counts['error']} errors. {human_size(saved)} saved this run.")
-        extra = [("Saved this run", human_size(saved)), ("CPU", cell(cpu))] + ([("Dry run", "nothing was written")] if args.dry_run else [])
+        if args.par2_videos:
+            made = sum(1 for _, result, _ in parity_results if result in ("parity-new", "parity-updated"))
+            say(f"Parity ({args.par2_videos}%): {made} files protected this run, {human_size(parity_saved)}; "
+                f"{sum(1 for _, r, _ in parity_results if r == 'parity-error')} errors.")
+            for video, result, detail in sorted(parity_results):
+                if result in PROBLEMS:
+                    say(f"{LABELS[result].upper()}  {video}  ({detail})")
+        results += parity_results
+        extra = ([("Parity this run", f"{human_size(parity_saved)} at {args.par2_videos}%")] if args.par2_videos else []) + [("Saved this run", human_size(saved)), ("CPU", cell(cpu))] + ([("Dry run", "nothing was written")] if args.dry_run else [])
         if args.archive and not args.dry_run:
             members = written
             if args.archive_all:
@@ -931,8 +1232,29 @@ def main(argv=None):
                     compared.append((target,) + outcome)
         progress.end()
 
+        par2_ready = bool(find_tool("par2"))
+        parity_for = lambda video: par2_ready and has_parity(destination, video)
+        shrank = lambda video, info: info is not None and os.path.exists(video) and os.path.getsize(video) < info["size"]
+        full_checked = []
+        if args.full:
+            checkable = [(video, info) for _, video, result, _, info in compared if result in ("ok", "differs") and parity_for(video)]
+            say(f"Reading {len(checkable)} whole files against their parity (--full)…")
+            progress = Progress(len(checkable), not args.quiet, "read")
+            for video, info in checkable:
+                full_checked.append((video,) + parity_verify(destination, video, args.cores) + (info,))
+                progress.tick(video)
+            progress.end()
+
         if command == "verify":
-            results = [(video, result, detail) for _, video, result, detail, _ in compared]
+            results = []
+            for _, video, result, detail, info in compared:
+                if result == "size-changed":
+                    if parity_for(video):
+                        detail += "; " + parity_verify(destination, video, args.cores)[1]
+                    elif shrank(video, info):
+                        detail += "; no parity, so restorefrom can only salvage a playable copy up to the cut"
+                results.append((video, result, detail))
+            results += [(video, status, detail) for video, status, detail, _ in full_checked]
             archives = check_archives(destination)
             results += archives
             if archives:
@@ -940,7 +1262,7 @@ def main(argv=None):
             for video, result, detail in sorted(results):
                 if result in PROBLEMS:
                     say(f"{LABELS[result].upper()}  {video}  ({detail})")
-            damaged = sum(1 for _, result, _ in results if result == "differs")
+            damaged = sum(1 for _, result, _ in results if result in ("differs", "parity-repairable"))
             say(f"{sum(1 for _, r, _ in results if r == 'ok')} intact, {damaged} differ from the backup, "
                 f"{sum(1 for _, r, _ in results if r in ('size-changed', 'missing', 'bad-backup'))} cannot be compared.")
             if damaged:
@@ -949,24 +1271,57 @@ def main(argv=None):
             status = 1 if any(result in PROBLEMS for _, result, _ in results) else 0
         else:
             candidates = [(target, video, info) for target, video, result, _, info in compared if result == "differs"]
-            results = [(video, result, detail) for _, video, result, detail, _ in compared if result in ("size-changed", "missing", "bad-backup")]
-            say(f"{len(candidates)} file{'s' if len(candidates) != 1 else ''} differ from their backup.")
-            if candidates and not args.dry_run and not args.yes:
-                for _, video, _ in candidates:
-                    say(f"  {video}")
-                if not ask(f"Write the saved header back into the ones of these {len(candidates)} files that look damaged? [y/N] "):
+            changed = [(target, video, info) for target, video, result, _, info in compared if result == "size-changed"]
+            rebuild = [(video, info) for video, status, _, info in full_checked if status in ("parity-repairable", "parity-damaged")]
+            results = [(video, result, detail) for _, video, result, detail, _ in compared if result in ("missing", "bad-backup")]
+            plan = [(video, "write the saved header back if it looks damaged") for _, video, _ in candidates]
+            for _, video, info in changed:
+                plan.append((video, "rebuild it from its parity" + (", or salvage a playable copy if that fails" if shrank(video, info) and not args.no_salvage else "")
+                             if parity_for(video) else "salvage a playable copy up to the cut" if shrank(video, info) and not args.no_salvage
+                             else "nothing can be done (size changed, no parity)"))
+            plan += [(video, "rebuild it from its parity (--full found it damaged)") for video, _ in rebuild]
+            say(f"{len(plan)} file{'s' if len(plan) != 1 else ''} to look at.")
+            if plan and not args.dry_run and not args.yes:
+                for video, action in plan:
+                    say(f"  {video}\n      -> {action}")
+                if not ask(f"Go ahead with these {len(plan)} files? Originals are only changed by a header restore or a parity repair; salvaged copies go elsewhere. [y/N] "):
                     say("Nothing was restored.")
-                    candidates = []
+                    candidates, changed, rebuild = [], [], []
+
+            def report(video, result, detail):
+                results.append((video, result, detail))
+                say(f"{LABELS.get(result, result).upper()}  {video}  ({detail})")
+
             for target, video, info in candidates:
                 try:
                     result, detail = restore_one(video, target, info, args, mediainfo, stamp)
+                    if result == "not-repaired" and parity_for(video):
+                        result, more = parity_repair(destination, video, args, mediainfo, stamp)
+                        detail = f"{detail}; then {more}"
                 except (OSError, ValueError) as error:
                     result, detail = "not-repaired", str(error)
-                results.append((video, result, detail))
-                say(f"{LABELS[result].upper()}  {video}  ({detail})")
+                report(video, result, detail)
+            for target, video, info in changed:
+                try:
+                    result, detail = "size-changed", f"{info['size']} bytes when backed up, {os.path.getsize(video)} now; no parity, and it did not shrink"
+                    if parity_for(video):
+                        result, detail = parity_repair(destination, video, args, mediainfo, stamp)
+                    if result not in ("repaired-parity", "would-repair-parity") and shrank(video, info) and not args.no_salvage:
+                        first = detail if parity_for(video) else None
+                        result, detail = salvage(video, target, destination, args, mediainfo)
+                        if first:
+                            detail = f"{first}; {detail}"
+                except (OSError, ValueError) as error:
+                    result, detail = "salvage-failed", str(error)
+                report(video, result, detail)
+            for video, info in rebuild:
+                try:
+                    report(video, *parity_repair(destination, video, args, mediainfo, stamp))
+                except OSError as error:
+                    report(video, "parity-damaged", str(error))
             extra = [("Dry run", "nothing was written")] if args.dry_run else []
             title = "header restore"
-            status = 3 if any(result == "not-repaired" for _, result, _ in results) else 1 if any(result in PROBLEMS for _, result, _ in results) else 0
+            status = 3 if any(result in ("not-repaired", "parity-damaged", "salvage-failed") for _, result, _ in results) else 1 if any(result in PROBLEMS for _, result, _ in results) else 0
 
     if not args.dry_run or command != "backup" or results:
         name = f"header-{command}-{stamp}.md"

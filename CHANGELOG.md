@@ -2,20 +2,19 @@
 
 ## Unreleased
 
-- `tools/corruption_locator3.py`: backs up the header data of every video that reads correctly (`backupto`), checks
-  files against those backups (`verifyfrom`), and writes a saved header back into damaged files (`restorefrom`),
-  keeping the damaged bytes and undoing the restore if the file still does not read as it did. `--archive
-  zip|tar.xz|7z|rar` packs each run's backups into an archive (RAR with a recovery record) and `--par2 PERCENT` adds
-  PAR2 recovery files; `verifyfrom` tests the archives too.
-- Both terminal scripts skip hidden files and folders, which includes macOS's `._name.mkv` AppleDouble files (Mac
-  metadata, not video: they always failed the check and were moved), and NAS system folders such as `@eaDir` and
-  `#recycle`. `--include-hidden` tests them too.
-- `tools/corruption_locator.py`: the same MediaInfo check from a terminal, without Shoko, writing a Markdown report.
-- `tools/corruption_locator2.py`: the same, plus `moveto DEST` / `copyto DEST` to move or copy the files that fail,
-  with a confirmation question (or `--yes`), `--dry-run`, folder structure or `--flat`, companion files and
-  `--on-exist`. Files keep their whole original path under the destination by default (`/a/b/c/file.ext` →
-  `DEST/a/b/c/file.ext`; `--layout relative` or `--flat` for the others). It uses one CPU core by default
-  (`--cores N`, `0` for no limit).
+Terminal scripts in `tools/`:
+
+- `corruption_identification.py` finds the video files MediaInfo cannot read and writes a Markdown report; `moveto DEST`
+  / `copyto DEST` move or copy them, keeping their whole path under DEST by default (`--layout relative`, `--flat`),
+  with a confirmation question (or `--yes`), `--dry-run`, companion files, `--on-exist`, one CPU core by default
+  (`--cores`), and hidden files and NAS system folders skipped (`--include-hidden`).
+- `corruption_protect.py` protects the files that are still good: `backupto` saves each video's header regions (MKV,
+  MP4/MOV, AVI aware), `verifyfrom` compares files with them, `restorefrom` writes them back into damaged files (keeping
+  the damaged bytes, undoing the restore if it does not help). `--par2-videos PERCENT` adds PAR2 parity for whole
+  videos, which `restorefrom` uses to rebuild files that were cut short or damaged anywhere (`--full` reads whole
+  files). Files cut short beyond repair get a playable copy up to the cut in `DEST/_salvaged` (an MP4 index lost at the
+  end is put back from the backup; ffmpeg remuxes when installed). `--archive zip|tar.xz|7z|rar` and `--par2 PERCENT`
+  pack the header backups into archives with parity.
 
 ## 0.2.0
 
