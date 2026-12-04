@@ -57,6 +57,16 @@ public class ConfigTests
         => Assert.Contains(nameof(CorruptionLocatorConfig.FolderIds), new CorruptionLocatorConfig { FolderIds = [99], Report = ReportFormat.None }.Problems(Folders).Keys);
 
     [Fact]
+    public void A_destination_inside_an_unwatched_managed_folder_is_allowed_with_a_warning()
+    {
+        var unwatched = new[] { Mock.Of<IManagedFolder>(folder => folder.ID == 1 && folder.Name == "Quarantine" && folder.Path == Path.Combine(Root, "Quarantine") && folder.WatchForNewFiles == false) };
+        var settings = new CorruptionLocatorConfig { Operation = FileOperation.Move, Destination = Path.Combine(Root, "Quarantine"), Report = ReportFormat.Markdown };
+
+        Assert.Empty(settings.Problems(unwatched));
+        Assert.Contains(settings.Warnings(unwatched), warning => warning.Contains("does not watch") && warning.Contains("allowed"));
+    }
+
+    [Fact]
     public void A_destination_inside_a_managed_folder_is_a_warning()
     {
         var settings = new CorruptionLocatorConfig { Operation = FileOperation.Move, Destination = Path.Combine(Root, "Anime Movies", "_bad"), Report = ReportFormat.None };

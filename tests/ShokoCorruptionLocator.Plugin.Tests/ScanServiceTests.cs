@@ -168,4 +168,75 @@ public sealed class ScanServiceTests : IDisposable
         Assert.Null(service.Current);
         Assert.Single(service.Last!.Failed);
     }
+
+    private async Task WaitIdle(ScanService service)
+    {
+        for (var i = 0; i < 200 && service.Current is not null; i++)
+            await Task.Delay(25);
+        Assert.Null(service.Current);
+    }
+
+    [Fact]
+    public async Task A_second_scan_runs_after_the_first()
+    {
+        var folder = AddFolder("Anime");
+        AddFile(folder, "a.mkv", bad: true);
+        var service = Service();
+        var settings = new CorruptionLocatorConfig { Report = ReportFormat.None };
+
+        Assert.Null(service.TryStart(settings));
+        await WaitIdle(service);
+        AddFile(folder, "b.mkv", bad: true);
+        Assert.Null(service.TryStart(settings));
+        await WaitIdle(service);
+
+        Assert.Equal(2, service.Last!.Failed.Count);
+    }
+
+    [Fact]
+    public async Task Files_chosen_from_the_results_are_moved_later_and_reported()
+    {
+        var folder = AddFolder("Anime");
+        var a = AddFile(folder, "Show/a.mkv", bad: true);
+        var b = AddFile(folder, "Show/b.mkv", bad: true);
+        var service = Service();
+        await service.RunAsync(new CorruptionLocatorConfig { Report = ReportFormat.None }, null, CancellationToken.None);
+        var aId = service.Last!.Failed.Single(file => file.Item.FullPath == a).Item.FileId;
+        var quarantine = AddFolder("Quarantine").Path;
+
+        var refusal = service.TryRelocate(new RelocateRequest
+        {
+            FileIds = [aId],
+            Operation = FileOperation.Move,
+            Destination = quarantine,
+            KeepFolderStructure = false,
+            Report = ReportFormat.Csv,
+        });
+        Assert.Null(refusal);
+        await WaitIdle(service);
+
+        var report = service.Last!;
+        Assert.False(File.Exists(a));
+        Assert.True(File.Exists(b));
+        Assert.True(File.Exists(Path.Combine(quarantine, "a.mkv")));
+        Assert.Equal(OperationOutcome.Moved, report.Failed.Single(file => file.Item.FileId == aId).Outcome);
+        Assert.Equal(OperationOutcome.None, report.Failed.Single(file => file.Item.FullPath == b).Outcome);
+        Assert.Equal(FileOperation.Move, report.Settings.Operation);
+        Assert.Equal(quarantine, Path.GetDirectoryName(report.ReportPath));
+        Assert.True(report.UpdatedAt >= report.FinishedAt);
+        videoService.Verify(s => s.NotifyVideoFileChangeDetected(a, false, false), Times.Once);
+        // The new place is never announced: an unwatched managed folder must stay out of the library.
+        videoService.Verify(s => s.NotifyVideoFileChangeDetected(Path.Combine(quarantine, "a.mkv"), It.IsAny<bool>(), It.IsAny<bool>()), Times.Never);
+
+        // And it survives a restart, still knowing where the file is now.
+        Assert.Equal(Path.Combine(quarantine, "a.mkv"), Service().Last!.Failed.Single(file => file.Item.FileId == aId).CurrentPath);
+    }
+
+    [Fact]
+    public void Relocating_needs_a_finished_scan_and_a_selection()
+    {
+        AddFolder("Anime");
+        var service = Service();
+        Assert.NotNull(service.TryRelocate(new RelocateRequest { FileIds = [1], Operation = FileOperation.Copy, Destination = root, Report = ReportFormat.None }));
+    }
 }

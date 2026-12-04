@@ -78,6 +78,33 @@ public class CorruptionLocatorApiController(
             : JsonContent(new { Started = true, Warnings = settings.Warnings(scans.ManagedFolders()) });
     }
 
+    /// <summary>
+    ///   Copies or moves files chosen from the last results, with the options sent (destination, folder structure,
+    ///   companions, conflicts, telling Shoko), and writes a new report when one is asked for.
+    /// </summary>
+    [HttpPost("results/relocate")]
+    public async Task<IActionResult> Relocate(CancellationToken token)
+    {
+        RelocateRequest? request;
+        try
+        {
+            request = await JsonSerializer.DeserializeAsync<RelocateRequest>(Request.Body, Json, token);
+        }
+        catch (JsonException)
+        {
+            request = null;
+        }
+
+        if (request is null)
+            return BadBody();
+        request.FolderIds = [];
+        if (request.Operation != FileOperation.None && Problems(request) is { } errors)
+            return JsonContent(new { Errors = errors }, 400);
+        return scans.TryRelocate(request) is { } refusal
+            ? JsonContent(new { Errors = new { Relocate = new[] { refusal } } }, 409)
+            : JsonContent(new { Started = true, Warnings = request.Warnings(scans.ManagedFolders()) });
+    }
+
     /// <summary>Stops the running scan. Files already copied or moved stay where they are.</summary>
     [HttpDelete("scan")]
     public IActionResult CancelScan()
@@ -108,7 +135,7 @@ public class CorruptionLocatorApiController(
                 },
             Last = last is null
                 ? null
-                : new { last.StartedAt, last.FinishedAt, last.Settings, last.Tested, last.Total, last.Cancelled, Failed = last.Failed.Count, last.ReportPath, last.ReportError },
+                : new { last.StartedAt, last.FinishedAt, UpdatedAt = last.UpdatedAt == default ? last.FinishedAt : last.UpdatedAt, last.Settings, last.Tested, last.Total, last.Cancelled, Failed = last.Failed.Count, last.ReportPath, last.ReportError },
         });
     }
 

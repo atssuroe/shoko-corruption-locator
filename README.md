@@ -40,18 +40,27 @@ A file that cannot be opened at all (permissions, I/O error) is listed as *Error
 
 ## Copying and moving
 
-- **Destination folder**: any absolute path on the Shoko server; it is created if needed. The field suggests your
-  managed folders, but a folder **outside** them is usually better: Shoko imports whatever lands in a managed folder
-  and would try (and fail) to read it again. The page warns you when the destination is inside one.
+- **Destination folder**: any absolute path on the Shoko server, created if needed, including a managed folder. The
+  page warns when it is inside one: a folder Shoko *watches* for new files imports whatever lands there and tries to
+  read it again; a managed folder with *watch for new files* turned off (or a folder outside Shoko) keeps them out of
+  the library.
 - **Keep folder structure** (default on): `destination/Anime Movies/Macross (1984)/Macross (1984).mkv`. Off: every
   file directly in the destination.
 - **Include companion files** (default on): files next to the video that start with its name, such as
   `Show - 01.en.ass` or `Show - 01.nfo`, go with it. Other videos (`Show - 01.v2.mkv`) never do.
 - **If the file exists**: *Skip* (default; safe to run again), *Keep both* (adds ` (1)`), or *Overwrite*.
 - **Tell Shoko about moved files** (default on): after a move, Shoko is asked to look at the old path so it drops the
-  record straight away instead of waiting for the next scan. Your AniDB MyList is left alone.
+  record straight away instead of waiting for the next scan. The new path is never announced, and your AniDB MyList
+  is left alone.
 - Moves across drives work (the file is copied, then the original deleted). Nothing is copied or moved after a scan is
   cancelled.
+
+### Later, from the results
+
+A scan with *Leave* is a safe first pass. Afterwards, tick files in the results table (or tick the header box for all),
+choose **Copy** or **Move** and a destination at the bottom, and optionally **write a new report** (in the format and
+folder from step 3) recording every file and where it went. The options above apply; a file that was already moved is
+taken from its new place, so you can copy it or move it on again. Files missing from disk cannot be selected.
 
 ## Reports
 
@@ -71,7 +80,9 @@ results stay on the plugin's page (also after a restart) and can be downloaded t
 2. Open **Settings → Plugins → Shoko Corruption Locator**.
 3. Tick the folders to scan (none = all), choose the check, what to do with failures, and the report.
 4. **Run scan**. Progress shows on the page; **Cancel scan** stops after the files being read at that moment.
-5. **Save as defaults** stores the form. The saved settings are also what the scheduled action
+   A Move asks for confirmation on the page first.
+5. Optionally tick files in the results and copy or move them from there (see above).
+6. **Save as defaults** stores the form. The saved settings are also what the scheduled action
    **Shoko Corruption Locator: Scan With Saved Settings** runs, so you can schedule a regular check from Shoko's
    scheduled actions (it is manual-only until you do).
 

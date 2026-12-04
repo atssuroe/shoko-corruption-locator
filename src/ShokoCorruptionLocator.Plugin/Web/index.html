@@ -52,6 +52,12 @@
   .segmented label:has(input:checked) { background: var(--accent); color: var(--accent-text); font-weight: 600; }
   .segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
   .dim { opacity: .5; pointer-events: none; }
+  .confirm { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .confirm p { margin: 0; flex: 1 1 320px; overflow-wrap: anywhere; }
+  .confirm:empty { display: none; }
+  .bulk { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); position: sticky; bottom: 0; }
+  .bulk h3 { margin: 0; font-size: 14px; }
+  th.pick, td.pick { width: 28px; }
   .actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
   .status { min-height: 1.4em; color: var(--muted); }
   .status.error { color: var(--danger); }
@@ -126,7 +132,7 @@
 
     <section>
       <h2>2. Files that fail</h2>
-      <p class="lead">Copy or move them to a folder, or leave them where they are. This is independent of the report.</p>
+      <p class="lead">Copy or move them during the scan, or leave them and choose files from the results afterwards. Independent of the report. The options below also apply to copying or moving from the results.</p>
       <div class="row"><span>Action</span>
         <div class="segmented" role="radiogroup" aria-label="Action">
           <label><input type="radio" name="operation" value="None">Leave</label>
@@ -171,6 +177,7 @@
       <button id="save" disabled>Save as defaults</button>
       <span class="status" id="form-status"></span>
     </div>
+    <div class="confirm" id="run-confirm"></div>
     <p class="hint">Saved defaults are what this page opens with, and what the scheduled action <em>Shoko Corruption Locator: Scan With Saved Settings</em> runs.</p>
   </section>
 
@@ -190,6 +197,20 @@
       <span class="status" id="download-status"></span>
     </div>
     <div id="results"></div>
+    <div class="bulk" id="bulk" hidden>
+      <div class="row"><span><h3 id="selected-count">No files selected</h3><span class="hint">Tick files above. Folder structure, companion files, "If the file exists" and "Tell Shoko" come from step 2; files already moved are taken from where they are now.</span></span>
+        <div class="segmented" role="radiogroup" aria-label="Copy or move the selected files">
+          <label><input type="radio" name="bulk-operation" value="Copy" checked>Copy</label>
+          <label><input type="radio" name="bulk-operation" value="Move">Move</label>
+        </div></div>
+      <label class="row"><span>Destination folder<span class="hint">Absolute path on the Shoko server; created if needed.</span></span>
+        <input type="text" class="path" id="bulk-destination" list="folder-paths" placeholder="/share/Public/Anime/_Corrupt" autocomplete="off"></label>
+      <label class="row"><span>Write a new report<span class="hint" id="bulk-report-hint"></span></span>
+        <input type="checkbox" id="bulk-report"></label>
+      <ul class="warnings" id="bulk-warnings"></ul>
+      <div class="actions"><button class="primary" id="bulk-run" disabled>Copy selected</button><span class="status" id="bulk-status"></span></div>
+      <div class="confirm" id="bulk-confirm"></div>
+    </div>
   </section>
 </main>
 
@@ -313,8 +334,6 @@ function fillForm(settings) {
 
 function refreshForm() {
   const settings = readForm();
-  $("relocation").classList.toggle("dim", settings.operation === "None");
-  $("notify-row").classList.toggle("dim", settings.operation !== "Move");
   $("report-folder-row").classList.toggle("dim", settings.report === "None");
   $("mode-hint").textContent = settings.mode === "Live"
     ? "Opens every file and reads it again, as Shoko's import does. Exact, but slow on big libraries."
@@ -324,6 +343,7 @@ function refreshForm() {
   const report = settings.report === "None" ? "" : ", " + { Markdown: "Markdown", Csv: "CSV", Text: "text" }[settings.report] + " report";
   $("run").textContent = "Run scan (" + scope + verb + report + ")";
   scheduleCheck();
+  refreshBulk();
 }
 
 let checkTimer = 0;
@@ -341,7 +361,7 @@ function scheduleCheck() {
 
 for (const type of ["input", "change"])
   document.querySelector(".grid").parentElement.addEventListener(type, event => {
-    if (event.target.closest("#auth, #downloads")) return;
+    if (event.target.closest("#auth, #downloads, #bulk, #results")) return;
     if (event.target.matches("input, select")) refreshForm();
   });
 
@@ -368,9 +388,24 @@ $("save").addEventListener("click", async () => {
   }
 });
 
+// Shoko shows this page in a sandboxed frame without "allow-modals", where confirm() is silently ignored (and
+// answers false), so confirmations are asked on the page itself.
+function confirmInline(box, message, yesLabel) {
+  return new Promise(resolve => {
+    const done = answer => { box.replaceChildren(); resolve(answer); };
+    const yes = el("button", { className: "primary", textContent: yesLabel });
+    const no = el("button", { textContent: "Cancel" });
+    yes.addEventListener("click", () => done(true));
+    no.addEventListener("click", () => done(false));
+    box.replaceChildren(el("p", { textContent: message }), yes, no);
+    yes.focus();
+  });
+}
+
 $("run").addEventListener("click", async () => {
   const settings = readForm();
-  if (settings.operation === "Move" && !confirm("Move every file that fails the check to\n" + settings.destination + "?\n\nShoko will no longer find them in their current folders.")) return;
+  if (settings.operation === "Move" && !await confirmInline($("run-confirm"),
+      "Move every file that fails the check to " + settings.destination + "? Shoko will no longer find them in their current folders.", "Yes, scan and move")) return;
   setStatus($("form-status"), "Starting…");
   try {
     await call("POST", "/scan", settings);
@@ -392,7 +427,8 @@ $("cancel").addEventListener("click", async () => {
 
 // ---- Progress and results ----------------------------------------------------
 
-let lastFinished;
+let lastUpdated;
+let busy = false;
 let pollTimer = 0;
 
 async function loadStatus() {
@@ -401,6 +437,8 @@ async function loadStatus() {
   try {
     const status = await call("GET", "/status");
     running = !!status.running;
+    busy = running;
+    refreshBulk();
     $("progress-section").hidden = !running;
     $("run").disabled = running || !managedFolders.length;
     if (running) {
@@ -408,19 +446,23 @@ async function loadStatus() {
       $("bar").style.width = r.percent + "%";
       const moving = r.settings.operation === "Move";
       const phase = { Testing: "Testing files", Relocating: moving ? "Moving files" : "Copying files", WritingReport: "Writing report", Done: "Finishing" }[r.phase];
+      const scanning = r.total > 0;
+      $("progress-section").querySelector("h2").textContent = scanning ? "Scan running" : (moving ? "Moving files" : "Copying files");
       $("progress-stats").replaceChildren(...[
         stat(phase, "Step"),
-        stat(r.tested + " / " + r.total, "Files tested"),
-        stat(String(r.failed), "Failed so far", r.failed > 0),
+        scanning ? stat(r.tested + " / " + r.total, "Files tested") : null,
+        scanning ? stat(String(r.failed), "Failed so far", r.failed > 0) : null,
         r.relocateTotal ? stat(r.relocated + " / " + r.relocateTotal, moving ? "Moved" : "Copied") : null,
         stat(r.startedBy === "schedule" ? "Schedule" : "This page", "Started by")].filter(Boolean));
     } else {
       setStatus($("cancel-status"), "");
     }
-    const finished = status.last ? status.last.finishedAt : null;
-    if (finished !== lastFinished) {
-      lastFinished = finished;
-      if (finished) await loadResults();
+    const updated = status.last ? status.last.updatedAt : null;
+    if (updated !== lastUpdated) {
+      const first = lastUpdated === undefined;
+      lastUpdated = updated;
+      if (updated) await loadResults();
+      if (!first && !running && $("bulk-status").className === "status ok") setStatus($("bulk-status"), "Done. The results below show where each file went.", "ok");
     }
   } catch (error) {
     setStatus($("form-status"), error.message, "error");
@@ -450,13 +492,32 @@ async function loadResults() {
 
   const results = $("results");
   results.replaceChildren();
-  if (!report.failed.length) { results.append(el("p", { className: "status ok", textContent: "Every tested file passed." })); return; }
-  const showAction = s.operation !== "None";
-  const head = el("tr", {}, el("th", { textContent: "File" }), el("th", { textContent: "Folder" }), el("th", { textContent: "Size" }), el("th", { textContent: "Problem" }));
-  if (showAction) head.append(el("th", { textContent: s.operation === "Move" ? "Moved to" : "Copied to" }));
+  lastReport = report;
+  if (!report.failed.length) {
+    results.append(el("p", { className: "status ok", textContent: "Every tested file passed." }));
+    $("bulk").hidden = true;
+    return;
+  }
+  const present = new Set(report.failed.filter(file => file.reason !== "FileMissing").map(file => file.item.fileId));
+  for (const id of [...selected]) if (!present.has(id)) selected.delete(id);
+  if (!$("bulk-destination").value) $("bulk-destination").value = $("destination").value;
+
+  const showAction = report.failed.some(file => file.outcome !== "None");
+  const all = el("input", { type: "checkbox", title: "Select all", ariaLabel: "Select all files" });
+  all.addEventListener("change", () => {
+    for (const id of present) all.checked ? selected.add(id) : selected.delete(id);
+    for (const box of results.querySelectorAll("input.pick")) box.checked = all.checked && !box.disabled;
+    refreshBulk();
+  });
+  const head = el("tr", {}, el("th", { className: "pick" }, all), el("th", { textContent: "File" }), el("th", { textContent: "Folder" }), el("th", { textContent: "Size" }), el("th", { textContent: "Problem" }));
+  if (showAction) head.append(el("th", { textContent: "Copied / moved to" }));
   const body = el("tbody");
   for (const file of report.failed) {
+    const id = file.item.fileId;
+    const box = el("input", { type: "checkbox", className: "pick", checked: selected.has(id), disabled: !present.has(id), ariaLabel: "Select " + file.item.relativePath });
+    box.addEventListener("change", () => { box.checked ? selected.add(id) : selected.delete(id); refreshBulk(); });
     const row = el("tr", {},
+      el("td", { className: "pick" }, box),
       el("td", { className: "mono" }, file.item.relativePath.split(/[\\/]/).pop(), el("span", { className: "hint", textContent: file.item.fullPath })),
       el("td", { textContent: file.item.folderName }),
       el("td", { textContent: size(file.item.size), style: "white-space: nowrap" }),
@@ -471,7 +532,65 @@ async function loadResults() {
     body.append(row);
   }
   results.append(el("table", {}, el("thead", {}, head), body));
+  all.checked = present.size > 0 && [...present].every(id => selected.has(id));
+  $("bulk").hidden = false;
+  refreshBulk();
 }
+
+// ---- Copy or move from the results -------------------------------------------
+
+let lastReport = null;
+const selected = new Set();
+
+function bulkOperation() { return document.querySelector("input[name=bulk-operation]:checked").value; }
+
+function bulkRequest() {
+  const form = readForm();
+  const report = $("bulk-report").checked ? (form.report === "None" ? "Markdown" : form.report) : "None";
+  return Object.assign(form, { operation: bulkOperation(), destination: $("bulk-destination").value.trim(), report, fileIds: [...selected] });
+}
+
+function refreshBulk() {
+  const count = selected.size;
+  const verb = bulkOperation() === "Move" ? "Move" : "Copy";
+  $("selected-count").textContent = count ? count + " file" + (count === 1 ? "" : "s") + " selected" : "No files selected";
+  $("bulk-run").textContent = verb + (count ? " " + count + " selected file" + (count === 1 ? "" : "s") : " selected");
+  $("bulk-run").disabled = busy || !count || !$("bulk-destination").value.trim();
+  const form = readForm();
+  const format = { None: "Markdown", Markdown: "Markdown", Csv: "CSV", Text: "text" }[form.report];
+  $("bulk-report-hint").textContent = "A " + format + " report of every file in these results, with what was done, in " + (form.reportFolder || "the destination folder") + ".";
+  scheduleBulkCheck();
+}
+
+let bulkTimer = 0;
+function scheduleBulkCheck() {
+  clearTimeout(bulkTimer);
+  if ($("bulk").hidden) return;
+  bulkTimer = setTimeout(async () => {
+    try {
+      const answer = await call("POST", "/check", bulkRequest());
+      $("bulk-warnings").replaceChildren(...(answer.warnings || []).map(text => el("li", { textContent: text })));
+    } catch (_) { /* shown when it is started */ }
+  }, 400);
+}
+
+for (const type of ["input", "change"])
+  $("bulk").addEventListener(type, event => { if (event.target.matches("input")) refreshBulk(); });
+
+$("bulk-run").addEventListener("click", async () => {
+  const request = bulkRequest();
+  const count = request.fileIds.length;
+  if (request.operation === "Move" && !await confirmInline($("bulk-confirm"),
+      "Move " + count + " file" + (count === 1 ? "" : "s") + " to " + request.destination + "? Shoko will no longer find " + (count === 1 ? "it" : "them") + " in the current folder.", "Yes, move")) return;
+  setStatus($("bulk-status"), "Starting…");
+  try {
+    await call("POST", "/results/relocate", request);
+    setStatus($("bulk-status"), (request.operation === "Move" ? "Moving" : "Copying") + "…", "ok");
+    loadStatus();
+  } catch (error) {
+    setStatus($("bulk-status"), error.message, "error");
+  }
+});
 
 $("downloads").addEventListener("click", async event => {
   const format = event.target.dataset && event.target.dataset.format;

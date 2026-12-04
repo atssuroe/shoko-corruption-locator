@@ -146,4 +146,22 @@ public class FileRelocatorTests
         Assert.True(File.Exists(source));
         Assert.False(Directory.Exists(Path.Combine(temp.Path, "out")));
     }
+
+    [Fact]
+    public void A_moved_file_is_taken_from_where_it_is_now()
+    {
+        using var temp = new TempFolder();
+        temp.File("lib/Show/a.mkv", "video");
+        temp.File("lib/Show/a.en.ass", "subs");
+        var file = Failed(Item(temp, "Show/a.mkv"));
+
+        FileRelocator.Apply(file, new RelocationOptions { Operation = FileOperation.Move, Destination = Path.Combine(temp.Path, "first") });
+        FileRelocator.Apply(file, new RelocationOptions { Operation = FileOperation.Move, Destination = Path.Combine(temp.Path, "second"), KeepFolderStructure = false });
+
+        Assert.Equal(OperationOutcome.Moved, file.Outcome);
+        Assert.Equal(Path.Combine(temp.Path, "second", "a.mkv"), file.CurrentPath);
+        Assert.True(File.Exists(Path.Combine(temp.Path, "second", "a.en.ass")));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "first", "Anime Movies", "Show", "a.mkv")));
+        Assert.Equal(Path.Combine(temp.Path, "lib", "Show", "a.mkv"), file.Item.FullPath);
+    }
 }

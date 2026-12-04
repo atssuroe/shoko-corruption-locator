@@ -21,6 +21,13 @@ namespace ShokoCorruptionLocator.Plugin;
 /// <param name="Settings">What it was asked to do.</param>
 public sealed record RunningScan(DateTimeOffset StartedAt, string StartedBy, ScanProgress Progress, ScanSettings Settings);
 
+/// <summary>A copy or move of files from the last scan's results, as the page sends it.</summary>
+public sealed class RelocateRequest : CorruptionLocatorConfig
+{
+    /// <summary>The files to copy or move: <see cref="ScanItem.FileId"/> values from the last results.</summary>
+    public List<int> FileIds { get; set; } = [];
+}
+
 /// <summary>
 ///   Runs scans against Shoko's managed folders, one at a time. The page starts them in the background; the scheduled
 ///   action runs one on Shoko's queue. The last report is kept in memory and in the plugin's data folder.
@@ -91,6 +98,31 @@ public sealed class ScanService
         return null;
     }
 
+    /// <summary>
+    ///   Copies or moves some of the last scan's failed files in the background, and writes a new report if asked.
+    ///   Returns why not, or <c>null</c> when it started.
+    /// </summary>
+    public string? TryRelocate(RelocateRequest request)
+    {
+        if (request.Operation == FileOperation.None)
+            return "Choose copy or move.";
+        if (Last is not { } report)
+            return "No scan has finished yet.";
+        var selected = report.Failed.Where(file => request.FileIds.Contains(file.Item.FileId) && file.Reason != FailureReason.FileMissing).ToList();
+        if (selected.Count == 0)
+            return "Select at least one file that is on disk.";
+
+        var token = Reserve("page", request, out var refusal, out var running, report.Settings with { Operation = request.Operation, Destination = request.Destination.Trim() });
+        if (refusal is not null)
+            return refusal;
+        _ = Task.Run(() => RunGuardedAsync(running!, null, async () =>
+        {
+            await Task.Yield();
+            return Relocate(report, selected, request, running!, token);
+        }));
+        return null;
+    }
+
     /// <summary>Runs a scan to the end (the scheduled action). Returns why it could not start, or <c>null</c>.</summary>
     public async Task<string?> RunAsync(CorruptionLocatorConfig settings, IProgress<decimal>? progress, CancellationToken token)
     {
@@ -121,7 +153,7 @@ public sealed class ScanService
         return problems.Count == 0 ? null : string.Join(" ", problems.SelectMany(entry => entry.Value));
     }
 
-    private CancellationToken Reserve(string startedBy, CorruptionLocatorConfig settings, out string? refusal, out RunningScan? running)
+    private CancellationToken Reserve(string startedBy, CorruptionLocatorConfig settings, out string? refusal, out RunningScan? running, ScanSettings? described = null)
     {
         running = null;
         refusal = Refusal(settings);
@@ -136,18 +168,21 @@ public sealed class ScanService
             }
 
             cancel = new CancellationTokenSource();
-            running = new RunningScan(clock.GetLocalNow(), startedBy, new ScanProgress(), Describe(settings));
+            running = new RunningScan(clock.GetLocalNow(), startedBy, new ScanProgress(), described ?? Describe(settings));
             Current = running;
             return cancel.Token;
         }
     }
 
-    private async Task RunReservedAsync(CorruptionLocatorConfig settings, RunningScan running, IProgress<decimal>? progress, CancellationToken token)
+    private Task RunReservedAsync(CorruptionLocatorConfig settings, RunningScan running, IProgress<decimal>? progress, CancellationToken token)
+        => RunGuardedAsync(running, progress, () => ScanAsync(settings, running, token));
+
+    private async Task RunGuardedAsync(RunningScan running, IProgress<decimal>? progress, Func<Task<ScanReport>> work)
     {
         using var reporter = progress is null ? null : new Timer(_ => progress.Report(running.Progress.Fraction * 100), null, TimeSpan.Zero, TimeSpan.FromSeconds(1));
         try
         {
-            var report = await ScanAsync(settings, running, token);
+            var report = await work();
             lock (gate)
             {
                 last = report;
@@ -159,10 +194,11 @@ public sealed class ScanService
         }
         catch (Exception exception)
         {
-            logger.LogError(exception, "Shoko Corruption Locator: the scan failed.");
+            logger.LogError(exception, "Shoko Corruption Locator: the {Kind} failed.", running.Progress.Total == 0 ? "copy or move" : "scan");
         }
         finally
         {
+            running.Progress.Phase = ScanPhase.Done;
             lock (gate)
             {
                 Current = null;
@@ -171,6 +207,41 @@ public sealed class ScanService
             }
         }
     }
+
+    private ScanReport Relocate(ScanReport report, List<FailedFile> selected, RelocateRequest request, RunningScan running, CancellationToken token)
+    {
+        var from = selected.ToDictionary(file => file, file => file.CurrentPath);
+        var options = Options(request);
+        logger.LogInformation("Shoko Corruption Locator: {Operation} {Count} files from the last results to {Destination}.", request.Operation, selected.Count, options.Destination);
+        var cancelled = ScanRunner.Relocate(selected, options, SafeIsVideo, running.Progress, false, token);
+
+        foreach (var file in selected.Where(file => file.Outcome is OperationOutcome.Copied or OperationOutcome.Moved))
+            logger.LogInformation("Shoko Corruption Locator: {Outcome} {Path} to {NewPath}", file.Outcome, from[file], file.NewPath);
+        if (request.Operation == FileOperation.Move && request.NotifyShoko)
+            NotifyShoko(selected.Where(file => file.Outcome == OperationOutcome.Moved).Select(file => from[file]));
+
+        report.Settings = running.Settings;
+        report.UpdatedAt = clock.GetLocalNow();
+        if (request.Report != ReportFormat.None && request.EffectiveReportFolder() is { } folder)
+        {
+            running.Progress.Phase = ScanPhase.WritingReport;
+            ScanRunner.WriteReport(report, request.Report, folder);
+        }
+
+        logger.LogInformation("Shoko Corruption Locator: {Done} of {Count} files {Operation}{Cancelled}.",
+            selected.Count(file => file.Outcome is OperationOutcome.Copied or OperationOutcome.Moved), selected.Count,
+            request.Operation == FileOperation.Move ? "moved" : "copied", cancelled ? " (cancelled)" : "");
+        return report;
+    }
+
+    private static RelocationOptions Options(CorruptionLocatorConfig settings) => new()
+    {
+        Operation = settings.Operation,
+        Destination = settings.Destination?.Trim() ?? "",
+        KeepFolderStructure = settings.KeepFolderStructure,
+        IncludeCompanions = settings.IncludeCompanions,
+        Conflict = settings.Conflict,
+    };
 
     private async Task<ScanReport> ScanAsync(CorruptionLocatorConfig settings, RunningScan running, CancellationToken token)
     {
@@ -200,14 +271,7 @@ public sealed class ScanService
             Settings = running.Settings,
             Parallelism = settings.Parallelism,
             IncludeMissing = settings.IncludeMissing,
-            Relocation = new RelocationOptions
-            {
-                Operation = settings.Operation,
-                Destination = settings.Destination?.Trim() ?? "",
-                KeepFolderStructure = settings.KeepFolderStructure,
-                IncludeCompanions = settings.IncludeCompanions,
-                Conflict = settings.Conflict,
-            },
+            Relocation = Options(settings),
             Report = settings.Report,
             ReportFolder = settings.EffectiveReportFolder(),
             IsVideoFile = path => SafeIsVideo(path),
@@ -221,7 +285,7 @@ public sealed class ScanService
                 file.Outcome is OperationOutcome.None ? "" : $" ({ReportWriter.Describe(file.Outcome)}{(file.NewPath is null ? "" : " to " + file.NewPath)})");
 
         if (settings.Operation == FileOperation.Move && settings.NotifyShoko)
-            NotifyShoko(report);
+            NotifyShoko(report.Failed.Where(file => file.Outcome == OperationOutcome.Moved).Select(file => file.Item.FullPath));
 
         if (report.ReportError is not null)
             logger.LogWarning("Shoko Corruption Locator: the report could not be written: {Error}", report.ReportError);
@@ -243,19 +307,13 @@ public sealed class ScanService
         return ScanEngine.Classify(media is not null, media?.VideoStream is not null, media?.Duration, settings.Strict, FailureReason.MediaInfoUnreadable);
     }
 
-    // Shoko notices a move on its own only in watched folders, and only for the new place. Asking it to look at the
-    // old path lets it drop the record now. MyList is left alone: the file is usually replaced soon.
-    private void NotifyShoko(ScanReport report)
+    // Shoko notices a move on its own only in watched folders. Asking it to look at the old path lets it drop the record
+    // now. The new path is left alone: a managed folder that is not watched is a fine quarantine, and asking Shoko to
+    // look there would import the files. MyList is left alone too: the file is usually replaced soon.
+    private void NotifyShoko(IEnumerable<string> oldPaths)
     {
         var folders = ManagedFolders();
-        foreach (var file in report.Failed.Where(file => file.Outcome == OperationOutcome.Moved))
-        {
-            TryNotify(file.Item.FullPath);
-            if (file.NewPath is { } newPath && folders.Any(folder => CorruptionLocatorConfig.IsInside(newPath, folder.Path)))
-                TryNotify(newPath);
-        }
-
-        void TryNotify(string path)
+        foreach (var path in oldPaths.Where(path => folders.Any(folder => CorruptionLocatorConfig.IsInside(path, folder.Path))))
         {
             try
             {

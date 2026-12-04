@@ -57,7 +57,7 @@ public static class FileRelocator
         if (options.Operation == FileOperation.None)
             return;
 
-        var source = file.Item.FullPath;
+        var source = file.CurrentPath;
         if (!File.Exists(source))
         {
             file.Outcome = OperationOutcome.NotAttempted;
@@ -91,6 +91,10 @@ public static class FileRelocator
             Transfer(source, target, options);
             file.Outcome = options.Operation == FileOperation.Move ? OperationOutcome.Moved : OperationOutcome.Copied;
             file.NewPath = target;
+            file.OutcomeDetail = null;
+            file.Companions.Clear();
+            if (options.Operation == FileOperation.Move)
+                file.MovedTo = target;
 
             var oldStem = Path.GetFileNameWithoutExtension(source);
             var newStem = Path.GetFileNameWithoutExtension(target);

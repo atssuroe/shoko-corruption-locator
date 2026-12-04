@@ -153,7 +153,10 @@ public class CorruptionLocatorConfig : IPluginConfiguration
         if (Operation != FileOperation.None && !string.IsNullOrWhiteSpace(Destination) && Path.IsPathFullyQualified(Destination.Trim())
             && managedFolders.FirstOrDefault(folder => IsInside(Destination.Trim(), folder.Path)) is { } inside)
         {
-            warnings.Add($"The destination is inside the managed folder '{inside.Name}', so Shoko will import the files {(Operation == FileOperation.Move ? "moved" : "copied")} there and try to read them again. A folder outside Shoko's managed folders keeps them out of the library.");
+            var verb = Operation == FileOperation.Move ? "moved" : "copied";
+            warnings.Add(inside.WatchForNewFiles
+                ? $"The destination is inside the managed folder '{inside.Name}', which Shoko watches for new files: Shoko will import the files {verb} there and try to read them again. This is allowed; turn off 'watch for new files' for that folder, or pick a folder outside Shoko's managed folders, to keep them out of the library."
+                : $"The destination is inside the managed folder '{inside.Name}'. Shoko does not watch it for new files, so the files {verb} there stay out of the library until that folder is scanned or imported. This is allowed.");
         }
 
         if (Operation == FileOperation.Move && Mode == CheckMode.Stored)

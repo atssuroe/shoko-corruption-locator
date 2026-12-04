@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- **Copy or move from the results.** Tick files in the results (or select all), choose Copy or Move and a
+  destination, and optionally write a new report. Files already moved are taken from where they are now. The step 2
+  options (folder structure, companion files, name clashes, telling Shoko) apply.
+- **Fixed: a scan with Move never started** from the plugin's page inside Shoko. Shoko embeds the page in a frame
+  that does not allow pop-ups, so the browser silently refused the "Move these files?" question. It is now asked on
+  the page.
+- A destination inside a managed folder is allowed (with a warning), and the warning now says whether Shoko watches
+  that folder for new files.
+- After a move, Shoko is told only about the old location, never the new one, so files moved into an unwatched
+  managed folder are not imported.
+
 ## 0.1.0 (unreleased)
 
 First version.

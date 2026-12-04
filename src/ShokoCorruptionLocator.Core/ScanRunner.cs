@@ -64,7 +64,7 @@ public sealed class ScanProgress
     private int relocated;
 
     /// <summary>Where the scan is.</summary>
-    public ScanPhase Phase { get; internal set; } = ScanPhase.Testing;
+    public ScanPhase Phase { get; set; } = ScanPhase.Testing;
 
     /// <summary>Files to test.</summary>
     public int Total { get; internal set; }
@@ -85,6 +85,8 @@ public sealed class ScanProgress
     public decimal Fraction => Phase switch
     {
         ScanPhase.Testing => Total == 0 ? 0 : 0.9m * Tested / Total,
+        // A copy or move from earlier results has no testing part, so it fills the whole bar.
+        ScanPhase.Relocating when Total == 0 => RelocateTotal == 0 ? 0 : 0.99m * Relocated / RelocateTotal,
         ScanPhase.Relocating => 0.9m + (RelocateTotal == 0 ? 0 : 0.09m * Relocated / RelocateTotal),
         ScanPhase.WritingReport => 0.99m,
         _ => 1m,
@@ -123,37 +125,14 @@ public static class ScanRunner
             .Select(entry => new FailedFile { Item = entry.Item, Reason = entry.Result.Reason!.Value, Detail = entry.Result.Detail }));
 
         if (job.Relocation.Operation != FileOperation.None)
-        {
-            progress.Phase = ScanPhase.Relocating;
-            var movable = report.Failed.Where(file => file.Reason != FailureReason.FileMissing).ToList();
-            progress.RelocateTotal = movable.Count;
-            foreach (var file in report.Failed)
-            {
-                if (file.Reason == FailureReason.FileMissing || report.Cancelled || token.IsCancellationRequested)
-                {
-                    report.Cancelled |= token.IsCancellationRequested;
-                    file.Outcome = OperationOutcome.NotAttempted;
-                    file.OutcomeDetail = file.Reason == FailureReason.FileMissing ? "The file is not on disk." : "The scan was cancelled.";
-                    continue;
-                }
-
-                FileRelocator.Apply(file, job.Relocation, job.IsVideoFile);
-                progress.CountRelocated();
-            }
-        }
+            report.Cancelled |= Relocate(report.Failed, job.Relocation, job.IsVideoFile, progress, report.Cancelled, token);
 
         report.FinishedAt = job.Clock.GetLocalNow();
+        report.UpdatedAt = report.FinishedAt;
         if (job.Report != ReportFormat.None && !string.IsNullOrWhiteSpace(job.ReportFolder))
         {
             progress.Phase = ScanPhase.WritingReport;
-            try
-            {
-                report.ReportPath = ReportWriter.Write(report, job.Report, job.ReportFolder);
-            }
-            catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                report.ReportError = exception.Message;
-            }
+            WriteReport(report, job.Report, job.ReportFolder);
         }
 
         progress.Phase = ScanPhase.Done;
@@ -165,4 +144,50 @@ public static class ScanRunner
         bool IsReported(ProbeResult result)
             => result.Reason is { } reason && (reason != FailureReason.FileMissing || job.IncludeMissing);
     }
+
+    /// <summary>
+    ///   Copies or moves <paramref name="files"/>, in order. Files missing from disk are not attempted. Once cancelled
+    ///   (or when <paramref name="alreadyCancelled"/>), the rest are left as they are; those not yet acted on are
+    ///   marked <see cref="OperationOutcome.NotAttempted"/>. Returns true when it was cancelled.
+    /// </summary>
+    public static bool Relocate(IReadOnlyList<FailedFile> files, RelocationOptions options, Func<string, bool>? isVideoFile, ScanProgress progress, bool alreadyCancelled, CancellationToken token)
+    {
+        progress.Phase = ScanPhase.Relocating;
+        progress.RelocateTotal = files.Count(file => file.Reason != FailureReason.FileMissing);
+        var cancelled = alreadyCancelled;
+        foreach (var file in files)
+        {
+            cancelled |= token.IsCancellationRequested;
+            if (file.Reason == FailureReason.FileMissing || cancelled)
+            {
+                if (file.Outcome == OperationOutcome.None)
+                {
+                    file.Outcome = OperationOutcome.NotAttempted;
+                    file.OutcomeDetail = file.Reason == FailureReason.FileMissing ? "The file is not on disk." : "Cancelled before this file was reached.";
+                }
+
+                continue;
+            }
+
+            FileRelocator.Apply(file, options, isVideoFile);
+            progress.CountRelocated();
+        }
+
+        return cancelled;
+    }
+
+    /// <summary>Writes the report file and records its path (or why it could not be written) on the report.</summary>
+    public static void WriteReport(ScanReport report, ReportFormat format, string folder)
+    {
+        try
+        {
+            report.ReportPath = ReportWriter.Write(report, format, folder);
+            report.ReportError = null;
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            report.ReportError = exception.Message;
+        }
+    }
+
 }

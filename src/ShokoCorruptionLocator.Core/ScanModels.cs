@@ -44,6 +44,13 @@ public sealed class FailedFile
     /// <summary>Where the file was copied or moved to.</summary>
     public string? NewPath { get; set; }
 
+    /// <summary>Where the file is now: its original path until it is moved.</summary>
+    public string? MovedTo { get; set; }
+
+    /// <summary>The file's present location.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CurrentPath => MovedTo ?? Item.FullPath;
+
     /// <summary>Why the copy or move failed or was skipped.</summary>
     public string? OutcomeDetail { get; set; }
 
@@ -51,8 +58,8 @@ public sealed class FailedFile
     public List<string> Companions { get; } = [];
 }
 
-/// <summary>What one scan was asked to do, in words for the report.</summary>
-public sealed class ScanSettings
+/// <summary>What one scan was asked to do (and the last copy or move done with its results), for the report.</summary>
+public sealed record ScanSettings
 {
     /// <summary>Names of the managed folders scanned (all of them when the scan covered every folder).</summary>
     public IReadOnlyList<string> Folders { get; init; } = [];
@@ -82,8 +89,11 @@ public sealed class ScanReport
     /// <summary>When it ended (UTC).</summary>
     public DateTimeOffset FinishedAt { get; set; }
 
-    /// <summary>What it was asked to do.</summary>
-    public required ScanSettings Settings { get; init; }
+    /// <summary>What it was asked to do; after a copy or move from the results, that action.</summary>
+    public required ScanSettings Settings { get; set; }
+
+    /// <summary>When the results last changed: the end of the scan, or of a later copy or move.</summary>
+    public DateTimeOffset UpdatedAt { get; set; }
 
     /// <summary>How many files were tested.</summary>
     public int Tested { get; set; }
