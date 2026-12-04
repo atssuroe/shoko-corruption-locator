@@ -65,11 +65,11 @@ public sealed class ScanServiceTests : IDisposable
     [Fact]
     public async Task Scans_one_folder_copies_failures_and_writes_markdown()
     {
-        var movies = AddFolder("Anime Movies");
-        var dubbed = AddFolder("Dubbed Anime");
-        var bad = AddFile(movies, "Macross (1984)/Macross (1984) [sxales].mkv", bad: true);
+        var movies = AddFolder("Movies");
+        var dubbed = AddFolder("TV Shows");
+        var bad = AddFile(movies, "Example Movie (1984)/Example Movie (1984) [Group].mkv", bad: true);
         AddFile(movies, "Fine (2000)/Fine.mkv");
-        AddFile(dubbed, "Dunbine/Dunbine - 01.mkv", bad: true);
+        AddFile(dubbed, "Example Show/Example Show - 01.mkv", bad: true);
         var service = Service();
         var settings = new CorruptionLocatorConfig
         {
@@ -87,9 +87,9 @@ public sealed class ScanServiceTests : IDisposable
         Assert.Equal(bad, failed.Item.FullPath);
         Assert.Equal(OperationOutcome.Copied, failed.Outcome);
         Assert.True(File.Exists(bad));
-        Assert.True(File.Exists(Path.Combine(root, "quarantine", "Anime Movies", "Macross (1984)", "Macross (1984) [sxales].mkv")));
+        Assert.True(File.Exists(Path.Combine(root, "quarantine", "Movies", "Example Movie (1984)", "Example Movie (1984) [Group].mkv")));
         Assert.Equal(Path.Combine(root, "quarantine"), Path.GetDirectoryName(report.ReportPath));
-        Assert.Equal(["Anime Movies"], report.Settings.Folders);
+        Assert.Equal(["Movies"], report.Settings.Folders);
         Assert.Null(service.Current);
         videoService.Verify(s => s.NotifyVideoFileChangeDetected(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Never);
     }
@@ -130,14 +130,14 @@ public sealed class ScanServiceTests : IDisposable
     public async Task The_path_filter_narrows_the_scan()
     {
         var folder = AddFolder("Anime");
-        AddFile(folder, "Lupin III/a.mkv", bad: true);
+        AddFile(folder, "Example Show/a.mkv", bad: true);
         AddFile(folder, "Other/b.mkv", bad: true);
         var service = Service();
 
-        await service.RunAsync(new CorruptionLocatorConfig { PathFilter = "lupin", Report = ReportFormat.None }, null, CancellationToken.None);
+        await service.RunAsync(new CorruptionLocatorConfig { PathFilter = "example show", Report = ReportFormat.None }, null, CancellationToken.None);
 
         Assert.Equal(1, service.Last!.Tested);
-        Assert.Equal("Lupin III/a.mkv", Assert.Single(service.Last.Failed).Item.RelativePath);
+        Assert.Equal("Example Show/a.mkv", Assert.Single(service.Last.Failed).Item.RelativePath);
     }
 
     [Fact]

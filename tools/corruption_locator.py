@@ -4,7 +4,7 @@
 Finds the video files that MediaInfo cannot read (what Shoko logs as "failed to read MediaInfo") and writes a
 Markdown report of them. Needs Python 3.9+ and the MediaInfo command-line tool (`mediainfo`); nothing else.
 
-    python3 corruption_locator.py "/share/Public/Anime/Anime Movies" -o report.md
+    python3 corruption_locator.py "/media/Movies" -o report.md
     python3 corruption_locator.py /anime/movies /anime/series --strict --jobs 4 -o /reports/
 
 Exit status: 0 when every file passed, 1 when some failed, 2 when the scan could not run.
@@ -201,7 +201,7 @@ class Progress:
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Find video files that MediaInfo cannot read and write a Markdown report of them.",
-        epilog="Example: %(prog)s \"/share/Public/Anime/Anime Movies\" -o ~/reports/")
+        epilog="Example: %(prog)s \"/media/Movies\" -o ~/reports/")
     parser.add_argument("folders", nargs="+", help="folders (searched recursively) or single files to test")
     parser.add_argument("-o", "--output", help="report file, or a folder to put corruption-report-<time>.md in (default: current folder)")
     parser.add_argument("-s", "--strict", action="store_true", help="also report files that read but have no video stream or a zero duration")

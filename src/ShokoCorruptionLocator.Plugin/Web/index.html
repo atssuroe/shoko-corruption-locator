@@ -116,7 +116,7 @@
       <p class="lead">Tick the managed folders to scan. None ticked: all of them.</p>
       <div class="folders" id="folders"><span class="hint">Loading…</span></div>
       <label class="row"><span>Path contains<span class="hint">Only files whose path inside the folder contains this text. Empty: every file.</span></span>
-        <input type="search" id="pathFilter" placeholder="e.g. Lupin III"></label>
+        <input type="search" id="pathFilter" placeholder="e.g. Show Name"></label>
       <label class="row"><span>Check<span class="hint" id="mode-hint"></span></span>
         <select id="mode">
           <option value="Live">Live: read MediaInfo now</option>
@@ -141,7 +141,7 @@
         </div></div>
       <div id="relocation">
         <label class="row"><span>Destination folder<span class="hint">Absolute path on the Shoko server; created if needed. Pick a managed folder or type any path.</span></span>
-          <input type="text" class="path" id="destination" list="folder-paths" placeholder="/share/Public/Anime/_Corrupt" autocomplete="off"></label>
+          <input type="text" class="path" id="destination" list="folder-paths" placeholder="/media/_Corrupt" autocomplete="off"></label>
         <label class="row"><span>Keep folder structure<span class="hint">destination/<i>Folder name</i>/<i>Show</i>/file.mkv instead of every file in one folder.</span></span>
           <input type="checkbox" id="keepFolderStructure"></label>
         <label class="row"><span>Include companion files<span class="hint">Subtitles, NFOs and other files that share the video's name.</span></span>
@@ -204,7 +204,7 @@
           <label><input type="radio" name="bulk-operation" value="Move">Move</label>
         </div></div>
       <label class="row"><span>Destination folder<span class="hint">Absolute path on the Shoko server; created if needed.</span></span>
-        <input type="text" class="path" id="bulk-destination" list="folder-paths" placeholder="/share/Public/Anime/_Corrupt" autocomplete="off"></label>
+        <input type="text" class="path" id="bulk-destination" list="folder-paths" placeholder="/media/_Corrupt" autocomplete="off"></label>
       <label class="row"><span>Write a new report<span class="hint" id="bulk-report-hint"></span></span>
         <input type="checkbox" id="bulk-report"></label>
       <ul class="warnings" id="bulk-warnings"></ul>

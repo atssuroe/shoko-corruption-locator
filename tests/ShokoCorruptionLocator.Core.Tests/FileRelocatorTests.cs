@@ -6,7 +6,7 @@ namespace ShokoCorruptionLocator.Core.Tests;
 public class FileRelocatorTests
 {
     private static ScanItem Item(TempFolder library, string relative)
-        => new(1, 7, "Anime Movies", Path.Combine(library.Path, "lib"), relative, Path.Combine(library.Path, "lib", relative), 1);
+        => new(1, 7, "Movies", Path.Combine(library.Path, "lib"), relative, Path.Combine(library.Path, "lib", relative), 1);
 
     private static FailedFile Failed(ScanItem item) => new() { Item = item, Reason = FailureReason.MediaInfoUnreadable };
 
@@ -14,13 +14,13 @@ public class FileRelocatorTests
     public void Copy_keeps_the_folder_structure_and_the_original()
     {
         using var temp = new TempFolder();
-        var source = temp.File("lib/Lupin III (1995)/Lupin III (1995) (BDRip)(Dual Audio)[sxales].mkv", "video");
-        var file = Failed(Item(temp, "Lupin III (1995)/Lupin III (1995) (BDRip)(Dual Audio)[sxales].mkv"));
+        var source = temp.File("lib/Example Movie (1995)/Example Movie (1995) (BDRip)(Dual Audio)[Group].mkv", "video");
+        var file = Failed(Item(temp, "Example Movie (1995)/Example Movie (1995) (BDRip)(Dual Audio)[Group].mkv"));
 
         FileRelocator.Apply(file, new RelocationOptions { Operation = FileOperation.Copy, Destination = Path.Combine(temp.Path, "out") });
 
         Assert.Equal(OperationOutcome.Copied, file.Outcome);
-        Assert.Equal(Path.Combine(temp.Path, "out", "Anime Movies", "Lupin III (1995)", "Lupin III (1995) (BDRip)(Dual Audio)[sxales].mkv"), file.NewPath);
+        Assert.Equal(Path.Combine(temp.Path, "out", "Movies", "Example Movie (1995)", "Example Movie (1995) (BDRip)(Dual Audio)[Group].mkv"), file.NewPath);
         Assert.True(File.Exists(source));
         Assert.Equal("video", File.ReadAllText(file.NewPath!));
     }
@@ -161,7 +161,7 @@ public class FileRelocatorTests
         Assert.Equal(OperationOutcome.Moved, file.Outcome);
         Assert.Equal(Path.Combine(temp.Path, "second", "a.mkv"), file.CurrentPath);
         Assert.True(File.Exists(Path.Combine(temp.Path, "second", "a.en.ass")));
-        Assert.False(File.Exists(Path.Combine(temp.Path, "first", "Anime Movies", "Show", "a.mkv")));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "first", "Movies", "Show", "a.mkv")));
         Assert.Equal(Path.Combine(temp.Path, "lib", "Show", "a.mkv"), file.Item.FullPath);
     }
 }

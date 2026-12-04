@@ -14,7 +14,7 @@ public class ConfigTests
     internal static IManagedFolder Folder(int id, string name, string path)
         => Mock.Of<IManagedFolder>(folder => folder.ID == id && folder.Name == name && folder.Path == path);
 
-    private static readonly IReadOnlyList<IManagedFolder> Folders = [Folder(1, "Anime Movies", Path.Combine(Root, "Anime Movies"))];
+    private static readonly IReadOnlyList<IManagedFolder> Folders = [Folder(1, "Movies", Path.Combine(Root, "Movies"))];
 
     [Fact]
     public void The_defaults_are_valid_once_a_report_folder_is_given()
@@ -69,10 +69,10 @@ public class ConfigTests
     [Fact]
     public void A_destination_inside_a_managed_folder_is_a_warning()
     {
-        var settings = new CorruptionLocatorConfig { Operation = FileOperation.Move, Destination = Path.Combine(Root, "Anime Movies", "_bad"), Report = ReportFormat.None };
+        var settings = new CorruptionLocatorConfig { Operation = FileOperation.Move, Destination = Path.Combine(Root, "Movies", "_bad"), Report = ReportFormat.None };
         Assert.Empty(settings.Problems(Folders));
-        Assert.Contains(settings.Warnings(Folders), warning => warning.Contains("Anime Movies"));
-        settings.Destination = Path.Combine(Root, "Anime Movies 2");
+        Assert.Contains(settings.Warnings(Folders), warning => warning.Contains("Movies"));
+        settings.Destination = Path.Combine(Root, "Movies 2");
         Assert.Empty(settings.Warnings(Folders));
     }
 }

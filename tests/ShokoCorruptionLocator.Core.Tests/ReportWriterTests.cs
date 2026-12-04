@@ -15,15 +15,15 @@ public class ReportWriterTests
         {
             StartedAt = Start,
             FinishedAt = Start.AddMinutes(3),
-            Settings = new ScanSettings { Folders = ["Anime Movies"], Mode = CheckMode.Live, Operation = operation, Destination = operation == FileOperation.None ? null : "/quarantine" },
+            Settings = new ScanSettings { Folders = ["Movies"], Mode = CheckMode.Live, Operation = operation, Destination = operation == FileOperation.None ? null : "/quarantine" },
             Tested = 4,
             Total = 4,
         };
         report.Failed.Add(new FailedFile
         {
-            Item = new ScanItem(1, 1, "Anime Movies", "/share/Anime Movies",
-                "Crusher Joe The Movie (1983)/Crusher Joe The Movie (1983) (BDRip 1440x1080p x265 HEVC DTS-HD MA, AC-3 4.0+2.0)(Dual Audio)[sxales](v2).mkv",
-                "/share/Anime Movies/Crusher Joe The Movie (1983)/Crusher Joe The Movie (1983) (BDRip 1440x1080p x265 HEVC DTS-HD MA, AC-3 4.0+2.0)(Dual Audio)[sxales](v2).mkv",
+            Item = new ScanItem(1, 1, "Movies", "/media/Movies",
+                "Example Movie (1983)/Example Movie (1983) (BDRip 1440x1080p x265 HEVC, AC-3 4.0+2.0)(Dual Audio)[Group](v2).mkv",
+                "/media/Movies/Example Movie (1983)/Example Movie (1983) (BDRip 1440x1080p x265 HEVC, AC-3 4.0+2.0)(Dual Audio)[Group](v2).mkv",
                 5_368_709_120),
             Reason = FailureReason.MediaInfoUnreadable,
             Outcome = operation == FileOperation.Move ? OperationOutcome.Moved : OperationOutcome.None,
@@ -37,7 +37,7 @@ public class ReportWriterTests
     {
         var text = ReportWriter.Render(Sample(), ReportFormat.Markdown);
 
-        Assert.Contains("`Crusher Joe The Movie (1983) (BDRip 1440x1080p x265 HEVC DTS-HD MA, AC-3 4.0+2.0)(Dual Audio)[sxales](v2).mkv`", text);
+        Assert.Contains("`Example Movie (1983) (BDRip 1440x1080p x265 HEVC, AC-3 4.0+2.0)(Dual Audio)[Group](v2).mkv`", text);
         Assert.Contains("| MediaInfo could not read the file | 1 |", text);
         Assert.Contains("5.0 GB", text);
         Assert.DoesNotContain("New location", text);
@@ -60,7 +60,7 @@ public class ReportWriterTests
 
         Assert.Equal(2, lines.Length);
         Assert.StartsWith("Folder,RelativePath,FileName,FullPath,SizeBytes,", lines[0]);
-        Assert.Contains("\"Crusher Joe The Movie (1983) (BDRip 1440x1080p x265 HEVC DTS-HD MA, AC-3 4.0+2.0)(Dual Audio)[sxales](v2).mkv\"", lines[1]);
+        Assert.Contains("\"Example Movie (1983) (BDRip 1440x1080p x265 HEVC, AC-3 4.0+2.0)(Dual Audio)[Group](v2).mkv\"", lines[1]);
         Assert.Contains(",5368709120,", lines[1]);
     }
 
@@ -70,7 +70,7 @@ public class ReportWriterTests
         var lines = ReportWriter.Render(Sample(), ReportFormat.Text).TrimEnd('\n').Split('\n');
 
         Assert.All(lines[..^1], line => Assert.StartsWith("#", line));
-        Assert.StartsWith("/share/Anime Movies/Crusher Joe", lines[^1]);
+        Assert.StartsWith("/media/Movies/Example Movie", lines[^1]);
     }
 
     [Fact]

@@ -7,9 +7,9 @@ MediaInfo command-line tool (`mediainfo`); nothing else.
 
     python3 corruption_locator2.py moveto "/filedestination/newfolder"            # scan the current folder
     # /a/b/c/file.ext is moved to /filedestination/newfolder/a/b/c/file.ext (--layout relative or --flat for others)
-    python3 corruption_locator2.py "/share/Anime/Anime Movies" moveto "/share/Anime/_Corrupt"
+    python3 corruption_locator2.py "/media/Movies" moveto "/media/_Corrupt"
     python3 corruption_locator2.py /anime/movies /anime/series copyto /mnt/backup/bad --strict
-    python3 corruption_locator2.py "/share/Anime"                                 # report only, like version 1
+    python3 corruption_locator2.py "/media/TV Shows"                                 # report only, like version 1
 
 `moveto DEST` / `copyto DEST` may stand anywhere among the arguments (or use --move-to / --copy-to). Without either,
 nothing is moved or copied. Before moving or copying, the script lists the files and asks; pass --yes to skip the
@@ -471,7 +471,7 @@ def main(argv=None):
         prog=os.path.basename(sys.argv[0]) or "corruption_locator2.py",
         usage="%(prog)s [FOLDER ...] [moveto DEST | copyto DEST] [options]",
         description="Find video files that MediaInfo cannot read, optionally move or copy them, and write a Markdown report.",
-        epilog='Examples:\n  %(prog)s moveto "/filedestination/newfolder"\n  %(prog)s "/share/Anime/Anime Movies" copyto /mnt/backup/bad --strict\n\n'
+        epilog='Examples:\n  %(prog)s moveto "/filedestination/newfolder"\n  %(prog)s "/media/Movies" copyto /mnt/backup/bad --strict\n\n'
                "Without moveto/copyto nothing is moved or copied. FOLDER defaults to the current folder.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folders", nargs="*", metavar="FOLDER", help="folders (searched recursively) or single files to test; default: the current folder")

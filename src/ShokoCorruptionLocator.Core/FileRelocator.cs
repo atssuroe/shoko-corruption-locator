@@ -16,7 +16,7 @@ public sealed class RelocationOptions
 
     /// <summary>
     ///   Recreate the managed folder's name and the file's folders under the destination
-    ///   (<c>destination/Anime Movies/Show (1995)/file.mkv</c>), instead of putting every file directly in it.
+    ///   (<c>destination/Movies/Show (1995)/file.mkv</c>), instead of putting every file directly in it.
     /// </summary>
     public bool KeepFolderStructure { get; init; } = true;
 

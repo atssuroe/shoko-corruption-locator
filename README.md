@@ -6,7 +6,7 @@ A [Shoko Server](https://shokoanime.com) 6 plugin that finds the video files in 
 read: the files behind lines like these in Shoko's log:
 
 ```
-VideoService --- File /share/Anime Movies/Crusher (1999)/Crusher.mkv failed to read MediaInfo
+VideoService --- File /media/Movies/Example Movie (1999)/Example Movie (1999).mkv failed to read MediaInfo
 ```
 
 Shoko logs the failure and moves on, so the broken files are easy to miss in a big library. This plugin tests the files
@@ -19,9 +19,9 @@ The two are independent. For example:
 
 | You want to… | Folders | Action | Report |
 |---|---|---|---|
-| Check one folder and keep copies of the bad files to inspect | *Anime Movies* | Copy | none |
+| Check one folder and keep copies of the bad files to inspect | *Movies* | Copy | none |
 | Quarantine every bad file in the library, with a record of where each came from | all | Move | Markdown, written next to the moved files |
-| Just get a list to look at | *Dubbed Anime* | Leave | CSV or text, in a folder you choose |
+| Just get a list to look at | *TV Shows* | Leave | CSV or text, in a folder you choose |
 
 ## How it tests a file
 
@@ -34,7 +34,7 @@ Options:
 
 - **Strict**: also report files MediaInfo *can* read but that have no video stream or a duration of zero.
 - **Report missing files**: also list files Shoko knows about that are no longer on disk (never copied or moved).
-- **Path contains**: only test files whose path inside the managed folder contains some text, e.g. `Lupin III`.
+- **Path contains**: only test files whose path inside the managed folder contains some text, e.g. `Show Name`.
 
 A file that cannot be opened at all (permissions, I/O error) is listed as *Error while reading*, with the error.
 
@@ -44,7 +44,7 @@ A file that cannot be opened at all (permissions, I/O error) is listed as *Error
   page warns when it is inside one: a folder Shoko *watches* for new files imports whatever lands there and tries to
   read it again; a managed folder with *watch for new files* turned off (or a folder outside Shoko) keeps them out of
   the library.
-- **Keep folder structure** (default on): `destination/Anime Movies/Macross (1984)/Macross (1984).mkv`. Off: every
+- **Keep folder structure** (default on): `destination/Movies/Example Movie (1984)/Example Movie (1984).mkv`. Off: every
   file directly in the destination.
 - **Include companion files** (default on): files next to the video that start with its name, such as
   `Show - 01.en.ass` or `Show - 01.nfo`, go with it. Other videos (`Show - 01.v2.mkv`) never do.
@@ -96,7 +96,7 @@ Python 3.9+ and MediaInfo's command-line tool (`apt install mediainfo`, `brew in
 reads files; it never copies or moves them.
 
 ```bash
-python3 tools/corruption_locator.py "/share/Anime Movies" "/share/Anime" -o ~/reports/
+python3 tools/corruption_locator.py "/media/Movies" "/media/TV Shows" -o ~/reports/
 ```
 
 | Option | Meaning |
@@ -125,17 +125,17 @@ that fail. Put `moveto DEST` or `copyto DEST` anywhere on the command line; the 
 folder:
 
 ```bash
-cd "/share/Anime Movies"
+cd "/media/Movies"
 python3 corruption_locator2.py moveto "/filedestination/newfolder"
 ```
 
 ```bash
-python3 corruption_locator2.py "/share/Anime Movies" "/share/Anime" copyto /mnt/backup/bad --strict
+python3 corruption_locator2.py "/media/Movies" "/media/TV Shows" copyto /mnt/backup/bad --strict
 ```
 
-By default each file keeps its whole path under the destination, so `/share/Anime Movies/Show/file.mkv`
+By default each file keeps its whole path under the destination, so `/media/Movies/Show/file.mkv`
 moved to `/filedestination/newfolder` ends up at
-`/filedestination/newfolder/share/Anime Movies/Show/file.mkv`: you can always tell where it came from,
+`/filedestination/newfolder/media/Movies/Show/file.mkv`: you can always tell where it came from,
 and moving it back is the same path without the destination in front.
 
 After testing, it lists the failed files and asks `Move these N files to DEST? [y/N]`. Nothing is moved before you
@@ -148,7 +148,7 @@ rather than wait for an answer nobody gives.
 | `-y`, `--yes` | Do it without asking |
 | `-n`, `--dry-run` | Show and report what would be moved or copied; change nothing |
 | `--layout full` | **Default.** Each file keeps its whole original path under DEST: `/a/b/c/file.ext` moved to `/d/e/destination` becomes `/d/e/destination/a/b/c/file.ext` (on Windows `C:\a\file.ext` becomes `DEST\C\a\file.ext`) |
-| `--layout relative` | `DEST/<scanned folder>/<path below it>`, e.g. `DEST/Anime Movies/Show (1995)/file.mkv` |
+| `--layout relative` | `DEST/<scanned folder>/<path below it>`, e.g. `DEST/Movies/Show (1995)/file.mkv` |
 | `--flat` | Every file directly in DEST (same as `--layout flat`) |
 | `--no-companions` | Leave subtitles, NFOs and other files that share the video's name behind (by default they go with it) |
 | `--cores N` | CPU cores the scan may use: **1 by default**, `0` for no limit. On Linux the script and every `mediainfo` it starts are pinned to that many cores (the last ones, leaving core 0 to the system); on Windows the same when `psutil` is installed; elsewhere (macOS) it tests at most N files at a time instead |
