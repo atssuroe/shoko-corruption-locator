@@ -18,6 +18,25 @@
   "is_meta": false,
   "releases": [
     {
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "released_at": "2026-12-04T09:06:04.356751Z",
+      "channel": "Stable",
+      "release_notes": "0.2.0\r\n\r\nCopy or move from the results. Tick files in the results (or select all), choose Copy or Move and a destination, and optionally write a new report. Files already moved are taken from where they are now. The step 2 options (folder structure, companion files, name clashes, telling Shoko) apply.\r\nFixed: a scan with Move never started from the plugin\u0027s page inside Shoko. Shoko embeds the page in a frame that does not allow pop-ups, so the browser silently refused the \u0022Move these files?\u0022 question. It is now asked on the page.\r\nA destination inside a managed folder is allowed (with a warning), and the warning now says whether Shoko watches that folder for new files.\r\nAfter a move, Shoko is told only about the old location, never the new one, so files moved into an unwatched managed folder are not imported.",
+      "is_meta": false,
+      "dependencies": [],
+      "archives": [
+        {
+          "runtime": "any",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/atssuroe/shoko-corruption-locator/releases/download/v0.2.0/ShokoCorruptionLocator-v0.2.0-any.zip",
+          "checksum": "sha256:9acb1b494f78ebd89b06acbd3a061c721844dc5ce435759a47dafabba6dc94ee",
+          "packed_size": 155377,
+          "unpacked_size": 308233
+        }
+      ]
+    },
+    {
       "version": "0.1.0",
       "tag": "v0.1.0",
       "released_at": "2026-12-04T08:29:55.3296275Z",
