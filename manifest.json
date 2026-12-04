@@ -1,12 +1,41 @@
 {
   "$schema": "https://raw.githubusercontent.com/ShokoAnime/ShokoServer/refs/heads/master/Shoko.BuildTools/manifest.schema.json",
   "id": "347ad613-e8fa-4078-87b3-ac76225a6c9c",
-  "type": "package",
   "name": "Shoko Corruption Locator",
-  "overview": "Stub manifest for local builds. The published manifest, with every release, lives on the `metadata` branch; the release workflow pulls it over this file before building.",
+  "overview": "Finds the video files in your library that MediaInfo cannot read (the \u0022failed to read MediaInfo\u0022 lines in Shoko\u0027s log), in one managed folder or all of them. Optionally copies or moves them to a folder you choose, and writes a Markdown, CSV or text report of what it found and did.",
+  "namespace": "shoko-corruption-locator",
   "authors": "atssuroe",
   "repository_url": "https://github.com/atssuroe/shoko-corruption-locator",
-  "namespace": "shoko-corruption-locator",
-  "tags": ["mediainfo", "corruption", "health-check", "maintenance", "report", "filesystem"],
-  "releases": []
+  "tags": [
+    "service-registration",
+    "mediainfo",
+    "corruption",
+    "health-check",
+    "maintenance",
+    "report",
+    "filesystem"
+  ],
+  "is_meta": false,
+  "releases": [
+    {
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "released_at": "2026-12-04T08:29:55.3296275Z",
+      "channel": "Stable",
+      "release_notes": "First version.\r\n\r\nScans one, several or all of Shoko\u0027s managed folders, optionally only paths containing some text.\r\nLive check: reads every file\u0027s MediaInfo again through Shoko (IVideoService.ReadMediaInfoFromPath), the same read that logs failed to read MediaInfo. Quick check: lists the files Shoko saved no MediaInfo for, without opening any file.\r\nStrict option: also flags files that read but have no video stream or a zero duration. Optionally lists files Shoko knows that are missing from disk.\r\nFiles that fail can be copied or moved to any folder, keeping the managed folder\u0027s structure or flat, with their subtitles and other same-named files. Name clashes: skip, keep both, or overwrite. After a move, Shoko is told about the old location.\r\nReport: Markdown, CSV or text, written to its own folder or the destination. Independent of copy/move. The last results are kept across restarts and can be downloaded from the page in any of the three formats.\r\nIts own page under Settings \u2192 Plugins, with live progress and cancel, and a scheduled action that runs the saved settings.",
+      "is_meta": false,
+      "dependencies": [],
+      "archives": [
+        {
+          "runtime": "any",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/atssuroe/shoko-corruption-locator/releases/download/v0.1.0/ShokoCorruptionLocator-v0.1.0-any.zip",
+          "checksum": "sha256:a920b90caaea81bd12816901f57d249081b1eadac6819b69e82d028168a05c0d",
+          "packed_size": 149392,
+          "unpacked_size": 288066
+        }
+      ]
+    }
+  ],
+  "type": "package"
 }
